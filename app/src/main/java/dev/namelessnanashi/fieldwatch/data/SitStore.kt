@@ -97,6 +97,7 @@ class SitStore(
                 SitSession(
                     it.summary, it.radios, it.operatorPath, it.floods, it.gnss, it.cells,
                     it.pathCameras, it.cameraKept, it.swarms, it.battery, it.droneNear, it.quiet,
+                    heard = it.heardCount,
                 )
             }
             closed = closedAcc.sortedByDescending { it.startAt }
@@ -346,6 +347,16 @@ class SitStore(
         )
     }
 
+    /** Open sit, or the selected closed file's size and time. Does not read the file body. */
+    fun pictureStamp(): String = synchronized(lock) {
+        val session = open
+        if (session != null) return "open:" + session.pictureStamp()
+        val id = selectedId ?: return "none"
+        val file = File(dir, "$id.json")
+        if (!file.exists()) return "missing:$id"
+        "closed:$id:${file.length()}:${file.lastModified()}"
+    }
+
     fun debriefSource(now: Long = System.currentTimeMillis()): SitDebrief? {
         synchronized(lock) {
             val session = open
@@ -495,6 +506,7 @@ class SitStore(
         _ui.value = SitUi(
             open = session?.summary,
             radioCount = session?.radioCount ?: 0,
+            heardCount = session?.heardCount ?: 0,
             atCap = session?.atCap ?: false,
             memoryTight = memoryTight,
             closed = closed,

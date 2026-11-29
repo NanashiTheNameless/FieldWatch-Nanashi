@@ -84,6 +84,7 @@ class TakPublisher(context: Context? = null) {
         gnssNotice: GnssNotice? = null,
         gnssLives: List<GnssLive> = emptyList(),
         swarmNote: (Sighting) -> String? = { null },
+        onLive: (Sighting) -> Boolean = { true },
     ): Boolean {
         if (!settings.takEnabled || settings.demoMode) {
             retractRadios(settings, now)
@@ -251,8 +252,11 @@ class TakPublisher(context: Context? = null) {
         }
         }
 
+        // Off leaves today's feed alone and does not ask the live list.
+        val showing: (Sighting) -> Boolean =
+            if (settings.takLiveList) onLive else { _ -> true }
         val chosen = devices.asSequence()
-            .filter { TakPublish.eligible(it, settings, fleets, watchlist) }
+            .filter { TakPublish.eligible(it, settings, fleets, watchlist, showing(it)) }
             .sortedWith(
                 compareByDescending<Sighting> { TakPublish.rank(it, fleets, watchlist) }
                     .thenByDescending { it.rssi },
@@ -261,7 +265,7 @@ class TakPublisher(context: Context? = null) {
         var emitted = sent
         for (device in chosen) {
             if (emitted >= TakDefaults.MAX_PER_TICK) break
-            val marks = TakPublish.markers(device, settings, fleets, watchlist, tag)
+            val marks = TakPublish.markers(device, settings, fleets, watchlist, tag, showing(device))
             for (mark in marks) {
                 if (emitted >= TakDefaults.MAX_PER_TICK) break
                 val prev = last[mark.uid]
@@ -340,6 +344,7 @@ class TakPublisher(context: Context? = null) {
             tag = tag,
             selfUid = selfUid,
             selfOk = selfOk && current(),
+            onLive = showing,
         )
         val holdMs = settings.takRadioHold.staleMs()
         var holdBudget = TakDefaults.MAX_PER_TICK

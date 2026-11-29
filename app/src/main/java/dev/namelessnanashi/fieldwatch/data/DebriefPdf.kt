@@ -1,6 +1,7 @@
 package dev.namelessnanashi.fieldwatch.data
 
 import dev.namelessnanashi.fieldwatch.domain.LanguageText
+import dev.namelessnanashi.fieldwatch.domain.Geo
 
 import android.graphics.Canvas
 import android.graphics.Color
@@ -32,7 +33,6 @@ import dev.namelessnanashi.fieldwatch.domain.FlockIndex
 import dev.namelessnanashi.fieldwatch.domain.FlockMark
 import dev.namelessnanashi.fieldwatch.domain.ReportBar
 import dev.namelessnanashi.fieldwatch.domain.ReportChart
-import dev.namelessnanashi.fieldwatch.domain.Geo
 import dev.namelessnanashi.fieldwatch.domain.GpsSample
 import dev.namelessnanashi.fieldwatch.domain.SensorKind
 import dev.namelessnanashi.fieldwatch.domain.SitPathPlot
@@ -511,6 +511,11 @@ object DebriefPdf {
 
     private fun figurePlotSize(): Pair<Float, Float> = (PAGE_W - 2 * MARGIN - 16f) to 300f
 
+    private fun pdfDistance(meters: Double, kmKey: String, mKey: String): String {
+        val (number, kilometers) = Geo.distanceNumber(meters)
+        return LanguageText.text(if (kilometers) kmKey else mKey, mapOf("n" to number))
+    }
+
     private fun pathFigureBlock(fig: SitPathPlot.Figure, tiles: List<PathTiles.Tile>): Block {
         val legend = legendRows(fig)
         val headerH = 20f + legend.size * 13f + 6f
@@ -540,16 +545,8 @@ object DebriefPdf {
             }
             canvas.drawText(kickerLabel, MARGIN + 8f, y + 15f, kicker)
             val stats = Paint().apply { color = MUTED; textSize = 8f; isAntiAlias = true }
-            val span = if (fig.spanM >= 1000) {
-                LanguageText.text("pdf.km.span", mapOf("n" to "%.1f".format(Locale.US, fig.spanM / 1000)))
-            } else {
-                LanguageText.text("pdf.m.span", mapOf("n" to "${fig.spanM.toInt()}"))
-            }
-            val len = if (fig.lengthM >= 1000) {
-                LanguageText.text("pdf.km.path", mapOf("n" to "%.1f".format(Locale.US, fig.lengthM / 1000)))
-            } else {
-                LanguageText.text("pdf.m.path", mapOf("n" to "${fig.lengthM.toInt()}"))
-            }
+            val span = pdfDistance(fig.spanM, "pdf.km.span", "pdf.m.span")
+            val len = pdfDistance(fig.lengthM, "pdf.km.path", "pdf.m.path")
             val fixes = fig.tracks.filter { it.aircraft }.sumOf { it.samples.size }
             val right = if (fig.tracks.all { it.aircraft } && fixes == 1) {
                 LanguageText.text("ui.1.advertised.fix")

@@ -35,6 +35,13 @@ import dev.namelessnanashi.fieldwatch.domain.CellCopy
 import dev.namelessnanashi.fieldwatch.domain.TrackerCopy
 import dev.namelessnanashi.fieldwatch.domain.TrackerMonitor
 import dev.namelessnanashi.fieldwatch.domain.TrackerWatch
+import dev.namelessnanashi.fieldwatch.radio.CellRadio
+import dev.namelessnanashi.fieldwatch.data.AircraftStore
+import dev.namelessnanashi.fieldwatch.data.CellStore
+import dev.namelessnanashi.fieldwatch.data.TrackerPassFile
+import dev.namelessnanashi.fieldwatch.domain.BatteryFloorLive
+import dev.namelessnanashi.fieldwatch.domain.SpeedHold
+import dev.namelessnanashi.fieldwatch.domain.TrackerPassLine
 import java.util.concurrent.atomic.AtomicInteger
 import dev.namelessnanashi.fieldwatch.domain.CellFix
 import dev.namelessnanashi.fieldwatch.domain.CellReading
@@ -71,17 +78,13 @@ import dev.namelessnanashi.fieldwatch.elevated.ElevatedStatus
 import dev.namelessnanashi.fieldwatch.elevated.ShizukuShell
 import dev.namelessnanashi.fieldwatch.elevated.VectorBridge
 import dev.namelessnanashi.fieldwatch.radio.ScanSession
-import dev.namelessnanashi.fieldwatch.radio.CellRadio
-import dev.namelessnanashi.fieldwatch.data.CellStore
 import dev.namelessnanashi.fieldwatch.domain.PathCameras
-import dev.namelessnanashi.fieldwatch.domain.BatteryFloorLive
 import dev.namelessnanashi.fieldwatch.domain.DroneNear
 import dev.namelessnanashi.fieldwatch.domain.DroneNearMark
 import dev.namelessnanashi.fieldwatch.domain.DroneNearOutcome
 import dev.namelessnanashi.fieldwatch.domain.GpsAccFix
 import dev.namelessnanashi.fieldwatch.domain.RemoteIdSwarm
 import dev.namelessnanashi.fieldwatch.domain.SignatureClass
-import dev.namelessnanashi.fieldwatch.data.AircraftStore
 import dev.namelessnanashi.fieldwatch.domain.spokenAlert
 import dev.namelessnanashi.fieldwatch.domain.RemoteIdEmergency
 import dev.namelessnanashi.fieldwatch.domain.RemoteIdEmergencyOutcome
@@ -806,6 +809,8 @@ class FieldwatchApp : Application() {
     private var speedMps: Double? = null
     @Volatile
     private var speedAt: Long = 0L
+    val speedHold = SpeedHold()
+    lateinit var trackerPass: TrackerPassFile
     private val pathLock = Any()
     private val operatorPath = ArrayList<GpsSample>(64)
     private val driveApex = Geo.DriveApex()
@@ -895,6 +900,7 @@ class FieldwatchApp : Application() {
             cells = CellStore(File(filesDir, "cell-places.json"), scope)
             tak = TakPublisher(this@FieldwatchApp)
             gnssRaw = GnssRawFiles(File(filesDir, "gnss-raw"))
+            trackerPass = TrackerPassFile(File(filesDir, "tracker-pass/${TrackerPassFile.NAME}"))
             logs.configure(
                 config.settings.logFormat,
                 config.settings.logRotateKb,
@@ -1278,8 +1284,11 @@ class FieldwatchApp : Application() {
         if (loc.hasSpeed() && loc.speed >= 0f && loc.speed.isFinite()) {
             val loose = loc.hasSpeedAccuracy() && loc.speedAccuracyMetersPerSecond > 4f
             if (!loose) {
-                speedMps = loc.speed.toDouble()
-                speedAt = System.currentTimeMillis()
+                val speed = loc.speed.toDouble()
+                val at = System.currentTimeMillis()
+                speedMps = speed
+                speedAt = at
+                speedHold.note(at, speed)
             }
         }
         if (gps) {
@@ -1430,6 +1439,33 @@ class FieldwatchApp : Application() {
             flockLatch.consider(lat, lon, travelDeg, floodSpeed(), nearby, groupM)
         }.getOrNull() ?: return
         alerter.flockNote(spokenAlert(hit.hit, hit.cameras))
+    }
+
+    /** One line per separated hear. Privacy mode leaves the place columns blank. */
+    fun noteTrackerPass(hits: List<TrackerWatch.SeparatedHit>, now: Long) {
+        if (!::trackerPass.isInitialized || hits.isEmpty()) return
+        if (!config.settings.trackerPassTrace) return
+        val hide = config.settings.demoMode
+        val speed = floodSpeed(now)
+        val deg = travelDeg
+        val fix = lastFix
+        val text = buildString {
+            for (hit in hits) {
+                append(
+                    TrackerPassLine.format(
+                        at = now,
+                        mac = hit.mac,
+                        rssi = hit.rssi,
+                        mps = speed,
+                        deg = deg,
+                        lat = fix?.first,
+                        lon = fix?.second,
+                        hidePlace = hide,
+                    ),
+                )
+            }
+        }
+        trackerPass.append(text)
     }
 
     /** GPS speed in m/s, or null when the latest fix has no usable speed. */

@@ -4,6 +4,7 @@ import dev.namelessnanashi.fieldwatch.domain.rowFillsWindow
 import dev.namelessnanashi.fieldwatch.domain.LanguageText
 import dev.namelessnanashi.fieldwatch.domain.Rssi
 import dev.namelessnanashi.fieldwatch.domain.MapCameraMarks
+import dev.namelessnanashi.fieldwatch.domain.Geo
 
 import android.content.Intent
 import android.provider.Settings
@@ -36,6 +37,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import dev.namelessnanashi.fieldwatch.ui.icons.Icons
 import dev.namelessnanashi.fieldwatch.ui.icons.automirrored.outlined.Notes
 import dev.namelessnanashi.fieldwatch.ui.icons.outlined.Notifications
+import java.util.Locale
+import dev.namelessnanashi.fieldwatch.domain.GnssCopy
+import dev.namelessnanashi.fieldwatch.ui.component.DecodeGlyph
+import dev.namelessnanashi.fieldwatch.ui.component.NoticeBody
+import dev.namelessnanashi.fieldwatch.ui.component.FieldwatchSwitch
+import dev.namelessnanashi.fieldwatch.ui.component.FieldwatchFilterChip
+import dev.namelessnanashi.fieldwatch.ui.icons.automirrored.outlined.VolumeOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -102,13 +110,8 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import dev.namelessnanashi.fieldwatch.domain.GnssCopy
 import dev.namelessnanashi.fieldwatch.domain.Sit
-import dev.namelessnanashi.fieldwatch.ui.component.DecodeGlyph
-import dev.namelessnanashi.fieldwatch.ui.component.NoticeBody
-import dev.namelessnanashi.fieldwatch.ui.component.FieldwatchFilterChip
 import dev.namelessnanashi.fieldwatch.ui.component.FieldwatchOutlinedField
-import dev.namelessnanashi.fieldwatch.ui.component.FieldwatchSwitch
 import dev.namelessnanashi.fieldwatch.ui.component.PresenceTrack
 import dev.namelessnanashi.fieldwatch.ui.component.RssiBar
 import dev.namelessnanashi.fieldwatch.ui.component.SitPathCanvas
@@ -289,7 +292,7 @@ fun LivePane(
             Text(
                 LanguageText.text(
                     "live.follow.path",
-                    mapOf("n" to state.operatorSpanM.toInt().toString()),
+                    mapOf("n" to Geo.distanceText(state.operatorSpanM)),
                 ),
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -316,10 +319,30 @@ fun LivePane(
         if (openSit != null) {
             val now = System.currentTimeMillis()
             val dur = Sit.fmtDuration(openSit.durationMs(now))
-            val cap = when {
-                state.sit.memoryTight -> (" " + LanguageText.text("ui.memory.cap"))
-                state.sit.atCap -> " · " + LanguageText.text("live.radio.cap", mapOf("n" to Sit.RADIO_CAP.toString()))
-                else -> ""
+            val line = if (state.sit.atCap) {
+                LanguageText.text(
+                    "live.sit.keeping",
+                    mapOf(
+                        "name" to openSit.name,
+                        "duration" to dur,
+                        "heard" to state.sit.heardCount.toString(),
+                        "n" to state.sit.radioCount.toString(),
+                    ),
+                )
+            } else {
+                LanguageText.text(
+                    "live.sit.line",
+                    mapOf(
+                        "name" to openSit.name,
+                        "duration" to dur,
+                        "n" to state.sit.radioCount.toString(),
+                    ),
+                )
+            }
+            val memory = if (state.sit.memoryTight) {
+                " " + LanguageText.text("ui.memory.cap")
+            } else {
+                ""
             }
             Row(
                 modifier = Modifier
@@ -328,14 +351,7 @@ fun LivePane(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    LanguageText.text(
-                        "live.sit.line",
-                        mapOf(
-                            "name" to openSit.name,
-                            "duration" to dur,
-                            "n" to state.sit.radioCount.toString(),
-                        ),
-                    ) + cap,
+                    line + memory,
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.primary,
                     maxLines = 1,
@@ -1346,7 +1362,8 @@ fun DeviceRow(
                     val attention = vm.hasAttention(device)
                     val observed = vm.hasObserverNote(device)
                     val mine = vm.isMine(device.key)
-                    if (attention || observed || named || alerted || mine || device.liveDecode.isNotEmpty() ||
+                    val muted = vm.isMute(device.key)
+                    if (attention || observed || named || alerted || mine || muted || device.liveDecode.isNotEmpty() ||
                         !device.payloadAircraft.isNullOrBlank()
                     ) {
                         FleetNameChips(
@@ -1355,6 +1372,7 @@ fun DeviceRow(
                             alerted = alerted,
                             observed = observed,
                             mine = mine,
+                            muted = muted,
                         )
                     }
                     if (showSub) {
@@ -1437,10 +1455,11 @@ private fun FleetNameChips(
     alerted: Boolean = false,
     observed: Boolean = false,
     mine: Boolean = false,
+    muted: Boolean = false,
 ) {
     val nearChips by vm.droneNearChips.collectAsStateWithLifecycle()
     val near = device.payloadUasId?.trim()?.takeIf { it.isNotEmpty() }?.let { nearChips[it] }
-    if (near == null && !attention && !observed && !alerted && !mine &&
+    if (near == null && !attention && !observed && !alerted && !mine && !muted &&
         !(showNames && device.fleetIds.isNotEmpty()) &&
         device.liveDecode.isEmpty() && device.payloadAircraft.isNullOrBlank()
     ) {
@@ -1507,6 +1526,22 @@ private fun FleetNameChips(
                 Icon(
                     Icons.AutoMirrored.Outlined.Notes,
                     contentDescription = LanguageText.text("ui.observer.notes"),
+                    modifier = Modifier
+                        .padding(horizontal = 5.dp, vertical = 1.dp)
+                        .size(11.dp),
+                    tint = ink,
+                )
+            }
+        }
+        if (muted) {
+            val ink = MaterialTheme.colorScheme.onSurfaceVariant
+            Surface(
+                shape = RoundedCornerShape(99.dp),
+                color = ink.copy(alpha = 0.22f),
+            ) {
+                Icon(
+                    Icons.AutoMirrored.Outlined.VolumeOff,
+                    contentDescription = LanguageText.text("ui.radio.muted"),
                     modifier = Modifier
                         .padding(horizontal = 5.dp, vertical = 1.dp)
                         .size(11.dp),
@@ -1768,7 +1803,8 @@ private fun TimelineView(
                     val showNames = showFleet && device.fleetIds.isNotEmpty()
                     val alerted = device.key in alertedKeys
                     val mine = vm.isMine(device.key)
-                    if (attention || observed || showNames || alerted || mine || device.liveDecode.isNotEmpty() ||
+                    val muted = vm.isMute(device.key)
+                    if (attention || observed || showNames || alerted || mine || muted || device.liveDecode.isNotEmpty() ||
                         !device.payloadAircraft.isNullOrBlank()
                     ) {
                         Spacer(Modifier.height(3.dp))
@@ -1778,6 +1814,7 @@ private fun TimelineView(
                             alerted = alerted,
                             observed = observed,
                             mine = mine,
+                            muted = muted,
                         )
                     }
                     Spacer(Modifier.height(6.dp))
