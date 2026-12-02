@@ -22,6 +22,8 @@ import dev.namelessnanashi.fieldwatch.domain.TakHeardHere
 import dev.namelessnanashi.fieldwatch.domain.TakPublish
 import dev.namelessnanashi.fieldwatch.domain.TakSent
 import dev.namelessnanashi.fieldwatch.domain.WatchTarget
+import dev.namelessnanashi.fieldwatch.domain.CellCopy
+import dev.namelessnanashi.fieldwatch.domain.CellEpisode
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -182,8 +184,10 @@ class TakPublisher(context: Context? = null) {
 
         val gnssFix = if (selfOk) selfFix else null
         if (current()) {
+        val openMark = synchronized(gate) { gnssMarks.values.firstOrNull { it.open } }
+        val hasGnssMarks = synchronized(gate) { gnssMarks.isNotEmpty() }
         val gnssPlan = TakGnss.plan(
-            open = gnssMarks.values.firstOrNull { it.open },
+            open = openMark,
             mode = settings.takGnss,
             notice = gnssNotice,
             lives = gnssLives,
@@ -192,10 +196,11 @@ class TakPublisher(context: Context? = null) {
             now = now,
             hold = settings.takGnssHold,
             tag = tag,
-            hasMarks = gnssMarks.isNotEmpty(),
+            hasMarks = hasGnssMarks,
         )
         if (gnssPlan.clearAll) {
-            for (mark in gnssMarks.values) {
+            val marks = synchronized(gate) { gnssMarks.values.toList() }
+            for (mark in marks) {
                 val xml = CotEvent.tombstoneXml(
                     uid = mark.uid,
                     lat = mark.startLat,
@@ -210,7 +215,7 @@ class TakPublisher(context: Context? = null) {
                     lastErr = "send failed"
                 }
             }
-            if (lastErr == null) gnssMarks.clear()
+            if (lastErr == null) synchronized(gate) { gnssMarks.clear() }
         } else {
             var gnssOk = true
             val drawn = gnssPlan.plot
@@ -247,7 +252,7 @@ class TakPublisher(context: Context? = null) {
             }
             if (gnssOk && current()) {
                 val track = gnssPlan.track
-                if (track != null) gnssMarks[track.uid] = track
+                if (track != null) synchronized(gate) { gnssMarks[track.uid] = track }
             }
         }
         }
@@ -460,6 +465,33 @@ class TakPublisher(context: Context? = null) {
             if (!sendAll(dests, xml.toByteArray(Charsets.UTF_8))) return
             synchronized(gate) { gnssMarks.remove(held.uid) }
         }
+    }
+
+    /**
+     * Send this cell warning now. No-op while TAK is off, Privacy mode has paused the feed,
+     * or the place has no position. The pin is not tracked, so a later GNSS clear leaves it.
+     */
+    fun sendCellNow(
+        settings: AppSettings,
+        episode: CellEpisode,
+        lat: Double,
+        lon: Double,
+        installTag: String,
+        now: Long = System.currentTimeMillis(),
+    ): Boolean {
+        if (!settings.takEnabled || settings.demoMode || !PayloadOk(lat to lon)) return false
+        val tag = TakInstall.clean(installTag)
+        if (tag.isEmpty()) return false
+        val xml = CotEvent.cellPinXml(
+            uid = TakInstall.cellUid(tag, episode.id.toString()),
+            lat = lat,
+            lon = lon,
+            now = now,
+            staleMs = settings.takRadioHold.staleMs(),
+            callsign = CellCopy.takCallsign(episode.kind),
+            remarks = CellCopy.takRemarks(episode),
+        )
+        return sendNow(settings, listOf(xml))
     }
 
     /** No-op while TAK is off or Privacy mode has paused the feed. */

@@ -91,7 +91,7 @@ fun FiltersScreen(state: FieldwatchUi, vm: FieldwatchViewModel) {
         contentWindowInsets = NestedTabInsets,
         topBar = {
             NestedTopBar(
-                title = topic?.title ?: LanguageText.text("tab.filters"),
+                title = topic?.title() ?: LanguageText.text("tab.filters"),
                 navigationIcon = {
                     if (topic != null) {
                         IconButton(onClick = { topicName = null }) {
@@ -290,6 +290,32 @@ fun FiltersScreen(state: FieldwatchUi, vm: FieldwatchViewModel) {
             }
             Text(
                 LanguageText.text("ui.hide.randomized.ble.note"),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(LanguageText.text("ui.hide.near.owner"), Modifier.weight(1f))
+                FieldwatchSwitch(
+                    filter.hideNearOwner,
+                    { on -> vm.updateFilter { it.copy(hideNearOwner = on) } },
+                )
+            }
+            Text(
+                LanguageText.text("ui.hide.near.owner.note"),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(LanguageText.text("ui.hide.away.owner"), Modifier.weight(1f))
+                FieldwatchSwitch(
+                    filter.hideAwayOwner,
+                    { on -> vm.updateFilter { it.copy(hideAwayOwner = on) } },
+                )
+            }
+            Text(
+                LanguageText.text("ui.hide.away.owner.note"),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -510,15 +536,18 @@ fun FiltersScreen(state: FieldwatchUi, vm: FieldwatchViewModel) {
     }
 }
 
-private enum class FilterTopic(val title: String) {
-    MOVING(LanguageText.text("ui.moving.label")),
-    PLACES(LanguageText.text("ui.seen.more.than.one")),
-    ARRIVALS(LanguageText.text("ui.new.detections")),
-    WHO(LanguageText.text("ui.keep.hide")),
-    CLASSES(LanguageText.text("ui.selected.signature.classes")),
-    SIGNATURES(LanguageText.text("ui.selected.signatures")),
-    FINE(LanguageText.text("ui.signal.name.mac.vendor")),
+private enum class FilterTopic(private val titleKey: String) {
+    MOVING("ui.moving.label"),
+    PLACES("ui.seen.more.than.one"),
+    ARRIVALS("ui.new.detections"),
+    WHO("ui.keep.hide"),
+    CLASSES("ui.selected.signature.classes"),
+    SIGNATURES("ui.selected.signatures"),
+    FINE("ui.signal.name.mac.vendor"),
     ;
+
+    /** Resolved while the row is on screen, so a language change can replace it. */
+    fun title(): String = LanguageText.text(titleKey)
 
     fun isOn(filter: FilterState): Boolean = when (this) {
         MOVING -> filter.movingWithYou
@@ -586,7 +615,7 @@ private fun FilterTopicList(
         rows.forEach { (item, value) ->
             val page = item.opensPage()
             FilterTopicRow(
-                title = item.title,
+                title = item.title(),
                 value = value,
                 checked = if (page) null else item.isOn(filter),
                 onChecked = if (page) null else { on -> onChecked(item, on) },
@@ -662,6 +691,8 @@ private fun whoStaysValue(filter: FilterState): String? {
         if (filter.hideMine) add(LanguageText.text("ui.hide.mine"))
         if (filter.hideFastPairAccountKey) add(LanguageText.text("ui.fast.pair"))
         if (filter.hideRandomizedBle) add(LanguageText.text("ui.hide.randomized.ble"))
+        if (filter.hideNearOwner) add(LanguageText.text("ui.hide.near.owner"))
+        if (filter.hideAwayOwner) add(LanguageText.text("ui.hide.away.owner"))
     }
     return parts.joinToString(" · ").ifBlank { null }
 }
@@ -690,7 +721,7 @@ private fun fineValue(filter: FilterState): String? {
         if (filter.rssiMin > -100) add("${filter.rssiMin} dBm")
         if (filter.nameQuery.isNotBlank()) add(LanguageText.text("ui.name.label"))
         if (filter.ouiQuery.isNotBlank()) add(LanguageText.text("ui.vendor.label"))
-        if (filter.logic == FilterLogic.OR) add("OR")
+        if (filter.logic == FilterLogic.OR) add(LanguageText.text("filters.or"))
     }
     return parts.joinToString(" · ").ifBlank { null }
 }

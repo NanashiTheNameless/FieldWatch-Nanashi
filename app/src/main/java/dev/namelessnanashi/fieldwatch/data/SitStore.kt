@@ -27,6 +27,7 @@ import dev.namelessnanashi.fieldwatch.domain.DroneNearMark
 import dev.namelessnanashi.fieldwatch.domain.SwarmBurst
 import dev.namelessnanashi.fieldwatch.domain.Automation
 import dev.namelessnanashi.fieldwatch.domain.QuietMark
+import dev.namelessnanashi.fieldwatch.domain.CollectionSpan
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -97,6 +98,7 @@ class SitStore(
                 SitSession(
                     it.summary, it.radios, it.operatorPath, it.floods, it.gnss, it.cells,
                     it.pathCameras, it.cameraKept, it.swarms, it.battery, it.droneNear, it.quiet,
+                    it.collection,
                     heard = it.heardCount,
                 )
             }
@@ -142,6 +144,17 @@ class SitStore(
         synchronized(lock) {
             open?.noteSwarms(incoming)
         }
+    }
+
+    fun noteCollection(spans: List<CollectionSpan>) {
+        synchronized(lock) {
+            open?.replaceCollection(spans)
+        }
+    }
+
+    /** Start of the open sit. Null when none is open. */
+    fun openStartAt(): Long? = synchronized(lock) {
+        open?.takeIf { it.open }?.summary?.startAt
     }
 
     fun noteGnss(incoming: List<GnssMark>) {
@@ -376,6 +389,7 @@ class SitStore(
                     battery = snap.battery,
                     droneNear = snap.droneNear,
                     quiet = snap.quiet,
+                    collection = snap.collection,
                 )
             }
         }
@@ -396,6 +410,7 @@ class SitStore(
             battery = file.battery,
             droneNear = file.droneNear,
             quiet = file.quiet,
+            collection = file.collection,
         )
     }
 

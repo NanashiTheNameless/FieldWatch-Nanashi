@@ -125,7 +125,7 @@ object SettingsExchange {
                     darkTheme = true,
                     scanControlsExpanded = false,
                     takCallsign = TakInstall.storedCallsign(pack.settings.takCallsign),
-                ).withOverlayBasemaps(),
+                ).withOverlayBasemaps().withRetiredImageryTopo(),
             )),
             filter = pack.filter,
             presets = pack.presets,

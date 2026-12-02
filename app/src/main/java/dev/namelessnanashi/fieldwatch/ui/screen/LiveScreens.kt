@@ -5,6 +5,7 @@ import dev.namelessnanashi.fieldwatch.domain.LanguageText
 import dev.namelessnanashi.fieldwatch.domain.Rssi
 import dev.namelessnanashi.fieldwatch.domain.MapCameraMarks
 import dev.namelessnanashi.fieldwatch.domain.Geo
+import dev.namelessnanashi.fieldwatch.FieldwatchApp
 
 import android.content.Intent
 import android.provider.Settings
@@ -20,6 +21,8 @@ import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -541,17 +544,8 @@ private fun LivePathSplit(
                 vm.refreshLivePathViewport(held, online, basemap, overlays, held = true)
             }
             MapFrame.zoomed(mapFrame) && tip != null -> {
-                vm.refreshLivePathViewport(
-                    SitPathPlot.Viewport(
-                        tip.lat,
-                        tip.lon,
-                        MapFrame.CLOSE_TILE_HALF_M,
-                        MapFrame.CLOSE_TILE_HALF_M,
-                    ),
-                    online,
-                    basemap,
-                    overlays,
-                )
+                // Wait for the measured window. A wider guess is another zoom, and its
+                // pictures replace the neighbors of the view that is about to open.
             }
             else -> vm.refreshLivePathTiles(pathSamples, online, basemap, overlays)
         }
@@ -559,20 +553,8 @@ private fun LivePathSplit(
     LaunchedEffect(tileKey, mapFrame, tileWindowKey, courseKey, heldMap, tipBucket) {
         if (heldMap) return@LaunchedEffect
         val window = tileWindow
-        val ahead = if (course.isFinite()) {
-            window ?: if (MapFrame.zoomed(mapFrame) && tip != null) {
-                SitPathPlot.Viewport(
-                    tip.lat,
-                    tip.lon,
-                    MapFrame.CLOSE_TILE_HALF_M,
-                    MapFrame.CLOSE_TILE_HALF_M,
-                ).coveredBounds()
-            } else {
-                null
-            }
-        } else {
-            null
-        }
+        // The measured window only. A wider guess is another zoom and would be saved first.
+        val ahead = if (course.isFinite()) window else null
         if (ahead != null) {
             vm.prefetchLivePath(
                 ahead[0], ahead[1], ahead[2], ahead[3], course, online, basemap, overlays,
@@ -1445,7 +1427,7 @@ fun DeviceRow(
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
+@OptIn(ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
 @Composable
 private fun FleetNameChips(
     device: Sighting,
@@ -1465,9 +1447,11 @@ private fun FleetNameChips(
     ) {
         return
     }
-    Row(
+    FlowRow(
+        modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(4.dp),
-        verticalAlignment = Alignment.CenterVertically,
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+        maxLines = 2,
     ) {
         if (attention) {
             val warn = MaterialTheme.colorScheme.error
@@ -1722,11 +1706,25 @@ private fun TimelineView(
         contentPadding = androidx.compose.foundation.layout.PaddingValues(12.dp),
     ) {
         item {
+            val app = LocalContext.current.applicationContext as FieldwatchApp
+            val history = app.collectionHistory()?.section(now - window, now)
             Text(
                 LanguageText.text("ui.last.15.minutes.solid"),
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            if (!history.isNullOrBlank()) {
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    LanguageText.text("collection.section"),
+                    style = MaterialTheme.typography.titleSmall,
+                )
+                Text(
+                    history,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
         }
         items(devices, key = { it.key }) { device ->
             val color = (device.fleetIds.firstOrNull()

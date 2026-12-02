@@ -46,6 +46,7 @@ import dev.namelessnanashi.fieldwatch.domain.BatteryMark
 import dev.namelessnanashi.fieldwatch.domain.BatteryRestore
 import dev.namelessnanashi.fieldwatch.domain.BatterySample
 import dev.namelessnanashi.fieldwatch.domain.Automation
+import dev.namelessnanashi.fieldwatch.domain.CollectionSample
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -166,6 +167,7 @@ class ScanService : LifecycleService() {
             while (isActive) {
                 val decision = applyBatteryFloor()
                 if (decision == null) {
+                    noteCollection(app, scanning = false)
                     stopScanning()
                     break
                 }
@@ -176,6 +178,7 @@ class ScanService : LifecycleService() {
                 val hold = locationQuiet.radioHoldMs()
                 if (hold > 0L) {
                     app.devices.noteQuietScan(false, false)
+                    if (!locationOn) noteCollection(app, scanning = true)
                     delay(hold.coerceAtMost(2_000L))
                     continue
                 }
@@ -385,6 +388,7 @@ class ScanService : LifecycleService() {
 
     private fun publishScanRadio() {
         val app = application as FieldwatchApp
+        val now = System.currentTimeMillis()
         app.devices.setScanRadio(
             wifiOn = wifi.radioOn(),
             wifiWaiting = wifi.waitingOnOs(),
@@ -393,8 +397,37 @@ class ScanService : LifecycleService() {
             bleParked = ble.statusHint() == "BLE parked · restarting",
             bleRetrying = ble.statusHint() == "BLE retrying" || ble.statusHint() == "BLE unavailable",
             bleStarting = bleStartPending() && !ble.isRunning(),
-            bleHitsLastMin = ble.hitsLastMinute(System.currentTimeMillis()),
+            bleHitsLastMin = ble.hitsLastMinute(now),
         )
+        noteCollection(app, scanning = true, now = now)
+    }
+
+    /** One sample of whether collection is running. No radio address and no coordinates. */
+    private fun noteCollection(app: FieldwatchApp, scanning: Boolean, now: Long = System.currentTimeMillis()) {
+        if (!::wifi.isInitialized || !::ble.isInitialized) return
+        val history = app.collectionHistory() ?: return
+        val settings = app.config.settings
+        val fixAt = app.lastFixAt
+        history.note(
+            CollectionSample(
+                scanning = scanning,
+                wifiOn = wifi.radioOn(),
+                wifiWaitingOnOs = wifi.waitingOnOs(),
+                bleOn = ble.radioOn(),
+                bleRunning = ble.isRunning(),
+                bleParked = ble.statusHint() == "BLE parked · restarting",
+                bleRetrying = ble.statusHint() == "BLE retrying" || ble.statusHint() == "BLE unavailable",
+                bleStarting = bleStartPending() && !ble.isRunning(),
+                locationOn = runCatching { app.systemLocationOn() }.getOrDefault(false),
+                locationPermission = runCatching { app.hasFineLocation() }.getOrDefault(false),
+                batteryPaused = !scanning && batteryStopping,
+                gnssRequested = settings.gnssMonitor || settings.tagLocation,
+                gnssFixAgeMs = if (fixAt > 0L) now - fixAt else null,
+            ),
+            now,
+        )
+        val start = app.sits.openStartAt() ?: return
+        app.sits.noteCollection(history.noteworthy(start, now))
     }
 
     private fun offer(observation: Observation) {
@@ -449,11 +482,16 @@ class ScanService : LifecycleService() {
                 app.aircraft.hear(seen)
                 considerTrackers(app, seen, tagged)
                 if (settings.loggingEnabled) {
-                    val toLog = seen.filter { it.hitCount <= 1 || it.hitCount % 25 == 0 }.take(16)
-                    for (row in toLog) {
-                        app.logs.append(row, fleets)
+                    var logged = 0
+                    for (i in seen.indices) {
+                        if (logged == 16) break
+                        val row = seen[i]
+                        if (row.hitCount > 1 && row.hitCount % 25 != 0) continue
+                        // tagged[i] is this advertisement. row.facts is the session merge.
+                        app.logs.append(row, fleets, tagged[i].facts)
+                        logged++
                     }
-                    if (toLog.isNotEmpty()) app.devices.bumpLogs(app.logs.lineCount)
+                    if (logged > 0) app.devices.bumpLogs(app.logs.lineCount)
                 }
                 if (tagged.any { it.kind == RadioKind.WIFI && it.fresh }) {
                     wifiBatchPending = true
@@ -660,6 +698,8 @@ class ScanService : LifecycleService() {
                     voiceOn = settings.alertVoice,
                     voiceWhat = settings.alertVoiceWhat,
                     spokenNames = settings.spokenNames,
+                    sayWifiName = settings.alertVoiceWifiName,
+                    sayWifiHidden = settings.alertVoiceWifiHidden,
                     shadeOn = settings.alertShade,
                     visibleOnLive = app::wouldShowOnLive,
                     arrivalsOnly = app.config.filter.arrivalsOnly,
@@ -988,6 +1028,7 @@ class ScanService : LifecycleService() {
             app.remoteIdSwarm.endSession()
             app.alerter.clearSwarmNote()
             app.devices.setScanning(false)
+            noteCollection(app, scanning = false)
             app.gnss.stop()
             if (!batteryStopping) {
                 val live = app.batteryFloor.value

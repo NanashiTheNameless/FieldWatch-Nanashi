@@ -42,6 +42,7 @@ import dev.namelessnanashi.fieldwatch.data.TrackerPassFile
 import dev.namelessnanashi.fieldwatch.domain.BatteryFloorLive
 import dev.namelessnanashi.fieldwatch.domain.SpeedHold
 import dev.namelessnanashi.fieldwatch.domain.TrackerPassLine
+import dev.namelessnanashi.fieldwatch.data.CollectionStore
 import java.util.concurrent.atomic.AtomicInteger
 import dev.namelessnanashi.fieldwatch.domain.CellFix
 import dev.namelessnanashi.fieldwatch.domain.CellReading
@@ -121,6 +122,7 @@ class FieldwatchApp : Application() {
     lateinit var logs: LogStore
         private set
     lateinit var sits: SitStore
+    lateinit var collection: CollectionStore
         private set
     lateinit var places: PlaceStore
     lateinit var aircraft: AircraftStore
@@ -176,6 +178,9 @@ class FieldwatchApp : Application() {
 
     lateinit var gnssProfile: GnssProfileStore
         private set
+
+    /** Null until startUp has opened the collection history. Config and sits are already open. */
+    fun collectionHistory(): CollectionStore? = if (::collection.isInitialized) collection else null
 
     /** Bluetooth bursts, Wi-Fi bursts, or both in time order. */
     fun floodBursts(): List<FloodBurst> {
@@ -893,6 +898,8 @@ class FieldwatchApp : Application() {
             devices = DeviceStore()
             logs = LogStore(this@FieldwatchApp)
             sits = SitStore(this@FieldwatchApp, scope)
+            collection = CollectionStore(File(filesDir, "collection-health.json"))
+            collection.resume(System.currentTimeMillis())
             sits.watchPathCameras { cameraReport()?.near }
             places = PlaceStore(File(filesDir, "place-memory.json"))
             aircraft = AircraftStore(File(filesDir, "aircraft-history.json"))

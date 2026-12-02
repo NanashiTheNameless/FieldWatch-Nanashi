@@ -430,6 +430,11 @@ private fun FieldwatchShell(state: FieldwatchUi, vm: FieldwatchViewModel) {
     ) { uri ->
         uri?.let(vm::startSitSaveToUri)
     }
+    val candidateSaveLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/json"),
+    ) { uri ->
+        uri?.let(vm::saveSignatureCandidatesToUri)
+    }
 
     if (export.active) {
         AlertDialog(
@@ -963,6 +968,11 @@ private fun FieldwatchShell(state: FieldwatchUi, vm: FieldwatchViewModel) {
                     onCreate = { candidate ->
                         vm.beginCreateFromCandidate(candidate)
                         nav.navigate("fleets")
+                    },
+                    onShare = { id -> vm.shareSignatureCandidates(id) },
+                    onSave = { id ->
+                        vm.armSignatureCandidateSave(id)
+                        candidateSaveLauncher.launch(vm.suggestedSignatureCandidateName(id))
                     },
                 )
             }
