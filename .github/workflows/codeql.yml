@@ -23,8 +23,11 @@ jobs:
         include:
           - language: actions
             build-mode: none
-          - language: java-kotlin
-            build-mode: manual
+          # java-kotlin is disabled while the project is on Kotlin 2.5.x:
+          # CodeQL 2.27.6 only supports Kotlin below 2.4.30. Restore this
+          # entry once a CodeQL release adds Kotlin 2.5 support.
+          # - language: java-kotlin
+          #   build-mode: manual
           - language: python
             build-mode: none
     steps:
