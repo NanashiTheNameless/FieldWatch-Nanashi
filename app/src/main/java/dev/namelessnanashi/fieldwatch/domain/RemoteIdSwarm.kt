@@ -103,7 +103,7 @@ class RemoteIdSwarm {
     }
 
     /** Hide the dialog. The episode, the quiet radios, and the notification stay. */
-    fun dismiss() = synchronized(lock) {
+    fun dismiss(): Unit = synchronized(lock) {
         val ep = episode
         if (ep == null) {
             _notice.value = null

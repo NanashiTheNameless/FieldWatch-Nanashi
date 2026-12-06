@@ -20,7 +20,7 @@ class TrackerPassFile(
         file
     }
 
-    fun append(text: String) = synchronized(lock) {
+    fun append(text: String): Unit = synchronized(lock) {
         if (text.isEmpty()) return
         val parent = file.parentFile
         if (parent != null && !parent.isDirectory && !parent.mkdirs()) return

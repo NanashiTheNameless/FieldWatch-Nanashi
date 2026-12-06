@@ -9,7 +9,7 @@ class SpeedHold {
     private val lock = Any()
     private val samples = ArrayDeque<Sample>()
 
-    fun note(at: Long, mps: Double) = synchronized(lock) {
+    fun note(at: Long, mps: Double): Unit = synchronized(lock) {
         if (!mps.isFinite() || mps < 0.0) return
         val last = samples.lastOrNull()
         if (last != null && at < last.at) return
