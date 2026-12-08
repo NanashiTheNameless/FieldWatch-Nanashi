@@ -50,7 +50,7 @@ enum class SensorList(
     OTHER(
         "https://github.com/NanashiTheNameless/FieldWatch-Nanashi/releases/download/Data-Assets/fieldwatch-sensors.geojson.gz",
         "road-sensors.bin",
-        627_143L,
+        897_653L,
         false,
     ),
 }
