@@ -16,6 +16,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.ui.draw.alpha
 import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -59,8 +60,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
@@ -123,6 +125,11 @@ import dev.namelessnanashi.fieldwatch.domain.BatteryFloor
 import dev.namelessnanashi.fieldwatch.domain.DroneNear
 import dev.namelessnanashi.fieldwatch.domain.RemoteIdSwarm
 import dev.namelessnanashi.fieldwatch.ui.component.WarningReachCard
+import dev.namelessnanashi.fieldwatch.domain.AlertFeed
+import dev.namelessnanashi.fieldwatch.domain.alertSoundMutedOnScreen
+import dev.namelessnanashi.fieldwatch.domain.cameraListAgeDays
+import dev.namelessnanashi.fieldwatch.domain.OfflineMapRules
+import dev.namelessnanashi.fieldwatch.domain.TrackerSensitivity
 import java.net.Inet4Address
 import java.net.NetworkInterface
 
@@ -160,6 +167,9 @@ fun SettingsScreen(
     }
     val pendingWatchlist by vm.pendingWatchlistImport.collectAsStateWithLifecycle()
     var replaceWatchlistConflicts by remember(pendingWatchlist) { mutableStateOf(false) }
+    val loadMapFile = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument(),
+    ) { uri -> uri?.let(vm::loadOfflineMap) }
     var confirmRestore by remember { mutableStateOf(false) }
     val pendingSettingsImport by vm.pendingSettingsImport.collectAsStateWithLifecycle()
     val gnssProfile by vm.gnssProfile.collectAsStateWithLifecycle()
@@ -171,6 +181,8 @@ fun SettingsScreen(
     var mapMenu by rememberSaveable { mutableStateOf(false) }
     var positionMenu by rememberSaveable { mutableStateOf(false) }
     var confirmClearMaps by rememberSaveable { mutableStateOf(false) }
+    var confirmRemoveMap by rememberSaveable { mutableStateOf<String?>(null) }
+    val offlineFiles by vm.offlineMaps.collectAsStateWithLifecycle()
     val topic = topicName?.let { name -> SettingsTopic.entries.firstOrNull { it.name == name } }
     val leaveTopic = {
         val close = closeCellPlace
@@ -179,9 +191,6 @@ fun SettingsScreen(
     BackHandler(enabled = topic != null, onBack = leaveTopic)
     val scroll = rememberScrollState()
     LaunchedEffect(topicName) { scroll.scrollTo(0) }
-    LaunchedEffect(settings.onlineLookup) {
-        if (!settings.onlineLookup) mapMenu = false
-    }
     Scaffold(
         contentWindowInsets = NestedTabInsets,
         topBar = {
@@ -549,6 +558,8 @@ fun SettingsScreen(
             }
 
             if (topic == SettingsTopic.WATCHLIST) {
+            val pendingMute by vm.shownAlertSoundMuted.collectAsStateWithLifecycle()
+            val soundMuted = alertSoundMutedOnScreen(pendingMute, settings.alertSoundMuted)
             SectionCard(LanguageText.text("settings.topic.alerts"), showTitle = false) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(LanguageText.text("ui.watchlist.alerts"), Modifier.weight(1f))
@@ -556,6 +567,18 @@ fun SettingsScreen(
             }
             Text(
                 LanguageText.text("ui.beep.voice.flash.jump"),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(LanguageText.text("ui.mute.alert.sound"), Modifier.weight(1f))
+                FieldwatchSwitch(
+                    soundMuted,
+                    { on -> vm.setAlertSoundMuted(on) },
+                )
+            }
+            Text(
+                LanguageText.text("ui.mute.alert.sound.note"),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -753,26 +776,28 @@ fun SettingsScreen(
             }
             Note(LanguageText.text("ui.internet.debrief.places.turn"))
             val mapsOn = settings.onlineLookup
-            val open = mapMenu && mapsOn
+            val fileChosen = settings.offlineMapId.isNotBlank()
+            val open = mapMenu
             ExposedDropdownMenuBox(
                 expanded = open,
                 onExpandedChange = { want ->
-                    if (mapsOn) {
-                        mapMenu = want
-                        if (want) positionMenu = false
-                    }
+                    mapMenu = want
+                    if (want) positionMenu = false
                 },
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 FieldwatchDropdownField(
                     label = LanguageText.text("settings.map.choice"),
-                    value = LanguageText.text(settings.mapBasemap.labelKey),
+                    value = if (fileChosen) {
+                        OfflineMapRules.plainLabel(settings.offlineMapName, 80)
+                    } else {
+                        LanguageText.text(settings.mapBasemap.labelKey)
+                    },
                     expanded = open,
-                    enabled = mapsOn,
                 )
                 ExposedDropdownMenu(open, { mapMenu = false }) {
                     MapBasemap.entries.filter { it.inPicker }.forEach { choice ->
-                        val selected = choice == settings.mapBasemap
+                        val selected = !fileChosen && choice == settings.mapBasemap
                         val subtitle = choice.subtitleKeys
                             .joinToString(" · ") { LanguageText.text(it) }
                             .ifBlank { null }
@@ -782,7 +807,7 @@ fun SettingsScreen(
                                 .heightIn(min = 32.dp)
                                 .clickable {
                                     mapMenu = false
-                                    if (choice != settings.mapBasemap) vm.selectMap(choice)
+                                    vm.selectMap(choice)
                                 }
                                 .padding(horizontal = 12.dp, vertical = if (subtitle == null) 2.dp else 6.dp),
                             verticalAlignment = Alignment.CenterVertically,
@@ -813,9 +838,29 @@ fun SettingsScreen(
                             }
                         }
                     }
+                    offlineFiles.forEach { entry ->
+                        val name = OfflineMapRules.plainLabel(entry.label, 80)
+                        val selected = entry.id == settings.offlineMapId
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 32.dp)
+                                .clickable {
+                                    mapMenu = false
+                                    vm.selectOfflineMap(entry.id)
+                                }
+                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(name, Modifier.weight(1f), style = MaterialTheme.typography.labelLarge)
+                            if (selected) {
+                                Icon(Icons.Outlined.Check, contentDescription = null)
+                            }
+                        }
+                    }
                 }
             }
-            if (mapsOn && settings.mapBasemap.needsKey) {
+            if (mapsOn && !fileChosen && settings.mapBasemap.needsKey) {
                 val service = settings.mapBasemap.service
                 val stored = vm.mapKey(settings.mapBasemap)
                 var draft by remember(service) { mutableStateOf(stored) }
@@ -863,6 +908,62 @@ fun SettingsScreen(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                HorizontalDivider(Modifier.weight(1f))
+                Text(
+                    LanguageText.text("map.offline.or"),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 12.dp),
+                )
+                HorizontalDivider(Modifier.weight(1f))
+            }
+            offlineFiles.forEach { entry ->
+                val name = OfflineMapRules.plainLabel(entry.label, 80)
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 4.dp),
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(name, Modifier.weight(1f), style = MaterialTheme.typography.labelLarge)
+                        TextButton(onClick = { confirmRemoveMap = entry.id }) {
+                            Text(LanguageText.text("language.section.remove"))
+                        }
+                    }
+                    Text(
+                        LanguageText.text(
+                            "map.offline.detail",
+                            mapOf(
+                                "name" to name,
+                                "min" to entry.minZoom.toString(),
+                                "max" to entry.maxZoom.toString(),
+                                "size" to OfflineMapRules.sizeLabel(entry.bytes),
+                            ),
+                        ),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f).padding(vertical = 4.dp)) {
+                        Text(LanguageText.text("map.offline.rows"), style = MaterialTheme.typography.labelLarge)
+                        Text(
+                            LanguageText.text("map.offline.rows.note"),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    FieldwatchSwitch(entry.rowsFlipped, { on -> vm.setOfflineRowsFlipped(entry.id, on) })
+                }
+            }
+            FieldwatchActionButton(onClick = { loadMapFile.launch(arrayOf("*/*")) }) {
+                Text(LanguageText.text("map.offline.load"))
+            }
+            Note(LanguageText.text("map.offline.help"))
             Text(
                 LanguageText.text("settings.map.overlays"),
                 style = MaterialTheme.typography.labelLarge,
@@ -889,7 +990,7 @@ fun SettingsScreen(
                                 current.copy(mapOverlays = next)
                             }
                         },
-                        enabled = mapsOn,
+                        enabled = mapsOn && !fileChosen,
                     )
                 }
             }
@@ -906,11 +1007,7 @@ fun SettingsScreen(
                 checked = settings.flockLayer,
                 onChecked = vm::setFlockLayer,
                 onUpdate = vm::updateFlockLayer,
-                more = if (!flock.fullList && flock.savedAt > 0L && !flock.busy) {
-                    LanguageText.text("settings.layer.more")
-                } else {
-                    null
-                },
+                more = layerUpdateLine(flock),
             ) {
                 SensorAlertRow(
                     LanguageText.text("settings.layer.alert.plate"),
@@ -926,6 +1023,7 @@ fun SettingsScreen(
                 checked = settings.sensorLayer,
                 onChecked = vm::setSensorLayer,
                 onUpdate = vm::updateSensorLayer,
+                more = layerUpdateLine(sensors),
             ) {
                 SensorAlertRow(
                     LanguageText.text("settings.layer.alert.speed"),
@@ -1188,7 +1286,29 @@ fun SettingsScreen(
             }
 
             if (topic == SettingsTopic.TRACKER) {
+                val bar = settings.trackerSensitivity.bar()
+                val heard = mapOf(
+                    "minutes" to bar.heardMinutes.toString(),
+                    "gap" to bar.gapMinutes.toString(),
+                    "places" to bar.places.toString(),
+                )
+                val drive = mapOf(
+                    "minutes" to bar.heardMinutes.toString(),
+                    "places" to bar.places.toString(),
+                )
+                val stops = mapOf("n" to bar.stops.toString())
                 SectionCard(LanguageText.text("settings.topic.tracker"), showTitle = false) {
+                    Text(LanguageText.text("tracker.sensitivity"), style = MaterialTheme.typography.labelLarge)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        TrackerSensitivity.entries.forEach { item ->
+                            FieldwatchFilterChip(
+                                selected = settings.trackerSensitivity == item,
+                                onClick = { vm.updateSettings { it.copy(trackerSensitivity = item) } },
+                                label = { Text(LanguageText.text(item.labelKey())) },
+                            )
+                        }
+                    }
+                    Note(LanguageText.text("tracker.sensitivity.note"))
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(LanguageText.text("tracker.follow"), Modifier.weight(1f))
                         FieldwatchSwitch(
@@ -1196,7 +1316,7 @@ fun SettingsScreen(
                             { on -> vm.updateSettings { it.copy(trackerFollow = on) } },
                         )
                     }
-                    Note(LanguageText.text("tracker.follow.note"))
+                    Note(LanguageText.text("tracker.follow.note", heard))
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(LanguageText.text("tracker.pass"), Modifier.weight(1f))
                         FieldwatchSwitch(
@@ -1204,7 +1324,7 @@ fun SettingsScreen(
                             { on -> vm.updateSettings { it.copy(trackerPassBy = on) } },
                         )
                     }
-                    Note(LanguageText.text("tracker.pass.note"))
+                    Note(LanguageText.text("tracker.pass.note", drive))
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(LanguageText.text("tracker.trace"), Modifier.weight(1f))
                         FieldwatchSwitch(
@@ -1220,13 +1340,22 @@ fun SettingsScreen(
                         }
                     }
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(LanguageText.text("tracker.places"), Modifier.weight(1f))
+                        Text(
+                            LanguageText.text(
+                                if (settings.trackerSensitivity == TrackerSensitivity.LOW) {
+                                    "tracker.places.three"
+                                } else {
+                                    "tracker.places"
+                                },
+                            ),
+                            Modifier.weight(1f),
+                        )
                         FieldwatchSwitch(
                             settings.trackerPlaces,
                             { on -> vm.updateSettings { it.copy(trackerPlaces = on) } },
                         )
                     }
-                    Note(LanguageText.text("tracker.places.note"))
+                    Note(LanguageText.text("tracker.places.note", stops))
                 }
                 WarningReachCard(
                     intro = LanguageText.text("trusted.reach.note"),
@@ -1234,7 +1363,7 @@ fun SettingsScreen(
                     onBeep = { on -> vm.updateSettings { it.copy(trackerBeep = on) } },
                     voice = settings.trackerVoice,
                     onVoice = { on -> vm.updateSettings { it.copy(trackerVoice = on) } },
-                    voiceNote = LanguageText.text("tracker.voice.note"),
+                    voiceNote = LanguageText.text("tracker.voice.note", stops),
                     shade = settings.trackerShade,
                     onShade = { on -> vm.updateSettings { it.copy(trackerShade = on) } },
                 )
@@ -1348,6 +1477,28 @@ fun SettingsScreen(
                 )
             }
             }
+            }
+
+            if (topic == SettingsTopic.AUTOMATION) {
+                SectionCard(LanguageText.text("settings.topic.automation"), showTitle = false) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(LanguageText.text("settings.automation.allow"), Modifier.weight(1f))
+                        FieldwatchSwitch(
+                            settings.automationAllowed,
+                            { on -> vm.updateSettings { it.copy(automationAllowed = on) } },
+                        )
+                    }
+                    Note(LanguageText.text("settings.automation.note"))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(LanguageText.text("settings.automation.export"), Modifier.weight(1f))
+                        FieldwatchSwitch(
+                            settings.exportSitOnEnd,
+                            { on -> vm.updateSettings { it.copy(exportSitOnEnd = on) } },
+                        )
+                    }
+                    Note(LanguageText.text("settings.automation.export.note"))
+                    AlertFeedSettings(settings, vm)
+                }
             }
 
             if (topic == SettingsTopic.SIGNATURES) {
@@ -1687,6 +1838,27 @@ fun SettingsScreen(
             },
         )
     }
+    val removingMap = confirmRemoveMap
+    if (removingMap != null) {
+        AlertDialog(
+            onDismissRequest = { confirmRemoveMap = null },
+            title = { Text(LanguageText.text("language.section.remove")) },
+            text = { Text(LanguageText.text("map.offline.remove.confirm")) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        confirmRemoveMap = null
+                        vm.removeOfflineMap(removingMap)
+                    },
+                ) { Text(LanguageText.text("language.section.remove")) }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmRemoveMap = null }) {
+                    Text(LanguageText.text("language.cancel"))
+                }
+            },
+        )
+    }
     if (confirmClearMaps) {
         AlertDialog(
             onDismissRequest = { confirmClearMaps = false },
@@ -1764,6 +1936,89 @@ fun SettingsScreen(
                 TextButton(onClick = { confirmRestore = false }) { Text(LanguageText.text("language.cancel")) }
             },
         )
+    }
+}
+
+@Composable
+private fun AlertFeedSettings(settings: AppSettings, vm: FieldwatchViewModel) {
+    val armed = settings.alertFeed
+    FeedSwitch(LanguageText.text("settings.alertfeed"), settings.alertFeed) { on ->
+        vm.updateSettings { it.copy(alertFeed = on) }
+    }
+    Note(LanguageText.text("settings.alertfeed.note"))
+    var packageText by remember { mutableStateOf(settings.alertFeedPackage) }
+    LaunchedEffect(settings.alertFeedPackage) { packageText = settings.alertFeedPackage }
+    FieldwatchOutlinedField(
+        value = packageText,
+        onValueChange = { value ->
+            val next = value.filter { it >= ' ' }.take(AlertFeed.PACKAGE_MAX)
+            packageText = next
+            vm.updateSettings { it.copy(alertFeedPackage = next) }
+        },
+        label = LanguageText.text("settings.alertfeed.package"),
+        placeholder = AlertFeed.PACKAGE_EXAMPLE,
+        enabled = armed,
+    )
+    Note(LanguageText.text("settings.alertfeed.package.note"))
+    Text(LanguageText.text("settings.alertfeed.token"))
+    SelectionContainer {
+        Text(
+            settings.alertFeedToken,
+            style = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
+        )
+    }
+    Note(LanguageText.text("settings.alertfeed.token.note"))
+    FeedSwitch(LanguageText.text("settings.alertfeed.rssi"), settings.alertFeedRssi, armed) { on ->
+        vm.updateSettings { it.copy(alertFeedRssi = on) }
+    }
+    FeedSwitch(LanguageText.text("settings.alertfeed.address"), settings.alertFeedAddress, armed) { on ->
+        vm.updateSettings { it.copy(alertFeedAddress = on) }
+    }
+    FeedSwitch(LanguageText.text("settings.alertfeed.position"), settings.alertFeedPosition, armed) { on ->
+        vm.updateSettings { it.copy(alertFeedPosition = on) }
+    }
+    Note(LanguageText.text("settings.alertfeed.fields.note"))
+    FeedSwitch(LanguageText.text("settings.alertfeed.watched"), settings.alertFeedWatched, armed) { on ->
+        vm.updateSettings { it.copy(alertFeedWatched = on) }
+    }
+    FeedSwitch(LanguageText.text("settings.alertfeed.quiet"), settings.alertFeedQuiet, armed) { on ->
+        vm.updateSettings { it.copy(alertFeedQuiet = on) }
+    }
+    FeedSwitch(LanguageText.text("settings.alertfeed.tracker"), settings.alertFeedTracker, armed) { on ->
+        vm.updateSettings { it.copy(alertFeedTracker = on) }
+    }
+    FeedSwitch(LanguageText.text("settings.alertfeed.drone"), settings.alertFeedDrone, armed) { on ->
+        vm.updateSettings { it.copy(alertFeedDrone = on) }
+    }
+    FeedSwitch(LanguageText.text("settings.alertfeed.swarm"), settings.alertFeedSwarm, armed) { on ->
+        vm.updateSettings { it.copy(alertFeedSwarm = on) }
+    }
+    FeedSwitch(LanguageText.text("settings.alertfeed.emergency"), settings.alertFeedEmergency, armed) { on ->
+        vm.updateSettings { it.copy(alertFeedEmergency = on) }
+    }
+    FeedSwitch(LanguageText.text("settings.alertfeed.gnss"), settings.alertFeedGnss, armed) { on ->
+        vm.updateSettings { it.copy(alertFeedGnss = on) }
+    }
+    FeedSwitch(LanguageText.text("settings.alertfeed.cell"), settings.alertFeedCell, armed) { on ->
+        vm.updateSettings { it.copy(alertFeedCell = on) }
+    }
+    FeedSwitch(LanguageText.text("settings.alertfeed.trusted"), settings.alertFeedTrusted, armed) { on ->
+        vm.updateSettings { it.copy(alertFeedTrusted = on) }
+    }
+    FeedSwitch(LanguageText.text("settings.alertfeed.camera"), settings.alertFeedCamera, armed) { on ->
+        vm.updateSettings { it.copy(alertFeedCamera = on) }
+    }
+}
+
+@Composable
+private fun FeedSwitch(label: String, on: Boolean, enabled: Boolean = true, set: (Boolean) -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(
+            label,
+            Modifier.weight(1f),
+            color = MaterialTheme.colorScheme.onSurface.copy(alpha = if (enabled) 1f else 0.38f),
+        )
+        FieldwatchSwitch(on, set, enabled = enabled)
     }
 }
 
@@ -1906,6 +2161,13 @@ private fun SwarmSlider(
     )
 }
 
+private fun layerUpdateLine(state: FlockLayerUi): String? {
+    if (state.busy || state.savedAt <= 0L) return null
+    if (!state.fullList) return LanguageText.text("settings.layer.more")
+    if (!state.dated) return LanguageText.text("settings.layer.details")
+    return null
+}
+
 @Composable
 private fun SensorLayerBlock(
     title: String,
@@ -1932,9 +2194,17 @@ private fun SensorLayerBlock(
                     mapOf("n" to state.percent.coerceIn(0, 99).toString()),
                 )
                 state.savedAt > 0L -> {
-                    val date = java.text.DateFormat.getDateInstance(java.text.DateFormat.MEDIUM)
-                        .format(java.util.Date(state.savedAt))
-                    LanguageText.text("settings.layer.saved", mapOf("date" to date))
+                    val format = java.text.DateFormat.getDateInstance(java.text.DateFormat.MEDIUM)
+                    val saved = format.format(java.util.Date(state.savedAt))
+                    if (state.newestEditedMs > 0L) {
+                        val newest = format.format(java.util.Date(state.newestEditedMs))
+                        LanguageText.text(
+                            "ui.cameras.list.saved",
+                            mapOf("saved" to saved, "newest" to newest),
+                        )
+                    } else {
+                        LanguageText.text("settings.layer.saved", mapOf("date" to saved))
+                    }
                 }
                 else -> null
             }
@@ -1944,6 +2214,20 @@ private fun SensorLayerBlock(
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+            }
+            if (!state.busy) {
+                val age = cameraListAgeDays(
+                    state.savedAt,
+                    System.currentTimeMillis(),
+                    java.util.Calendar.getInstance().get(java.util.Calendar.YEAR),
+                )
+                if (age != null) {
+                    Text(
+                        LanguageText.text("ui.cameras.list.old", mapOf("n" to age.toString())),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
             if (more != null) {
                 Text(
@@ -2019,6 +2303,7 @@ private enum class SettingsTopic(val titleKey: String) {
     SWARM("settings.topic.swarm"),
     TAK("settings.topic.tak"),
     LOGGING("settings.topic.logging"),
+    AUTOMATION("settings.topic.automation"),
     SIGNATURES("settings.topic.signatures"),
     ELEVATED("settings.topic.elevated"),
     UPDATES("settings.topic.updates"),
@@ -2065,7 +2350,12 @@ private fun SettingsTopicList(
             LanguageText.text("ui.off.label")
         },
         SettingsTopic.TRACKER to if (settings.trackerFollow || settings.trackerPlaces || settings.trackerPassTrace) {
-            LanguageText.text("ui.on.label")
+            val on = LanguageText.text("ui.on.label")
+            if (settings.trackerSensitivity == TrackerSensitivity.STANDARD) {
+                on
+            } else {
+                "$on · ${LanguageText.text(settings.trackerSensitivity.labelKey())}"
+            }
         } else {
             LanguageText.text("ui.off.label")
         },
@@ -2082,6 +2372,7 @@ private fun SettingsTopicList(
             else -> LanguageText.text("ui.off.label")
         },
         SettingsTopic.LOGGING to if (settings.loggingEnabled) LanguageText.text("ui.on.label") else LanguageText.text("ui.off.label"),
+        SettingsTopic.AUTOMATION to "${LanguageText.text("settings.automation.apps")} ${onOff(settings.automationAllowed)} · ${LanguageText.text("settings.automation.alerts")} ${onOff(settings.alertFeed)}",
         SettingsTopic.SIGNATURES to "Catalog $catalogVersion",
         SettingsTopic.ELEVATED to "Root · Shizuku · Admin · Vector",
         SettingsTopic.UPDATES to when {

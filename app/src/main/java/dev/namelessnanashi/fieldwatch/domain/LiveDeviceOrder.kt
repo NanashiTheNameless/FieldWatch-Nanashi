@@ -23,6 +23,7 @@ object LiveDeviceOrder {
         val order = when (mode) {
             ListSort.STRENGTH -> compareByDescending<Row> { it.signal }
             ListSort.NEWEST -> compareByDescending<Row> { it.device.lastSeen }.thenByDescending { it.signal }
+            ListSort.LONGEST -> compareByDescending<Row> { it.device.heardForMs() }.thenByDescending { it.device.lastSeen }
             ListSort.NEWEST_ALERT -> compareByDescending<Row> { alerts[it.device.key] ?: 0L }
                 .thenByDescending { it.device.lastSeen }
             ListSort.FIRST_SEEN -> compareByDescending<Row> { it.device.firstSeen }.thenByDescending { it.device.lastSeen }

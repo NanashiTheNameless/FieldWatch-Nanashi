@@ -32,6 +32,7 @@ class LiveDeviceOrderTest {
             val comparator = when (mode) {
                 ListSort.STRENGTH -> compareByDescending<Sighting> { it.sortRssi(signal, window, 1000L) }
                 ListSort.NEWEST -> compareByDescending<Sighting> { it.lastSeen }.thenByDescending { it.sortRssi(signal, window, 1000L) }
+                ListSort.LONGEST -> compareByDescending<Sighting> { it.heardForMs() }.thenByDescending { it.lastSeen }
                 ListSort.NEWEST_ALERT -> compareByDescending<Sighting> { alerts[it.key] ?: 0L }.thenByDescending { it.lastSeen }
                 ListSort.FIRST_SEEN -> compareByDescending<Sighting> { it.firstSeen }.thenByDescending { it.lastSeen }
                 ListSort.ARRIVAL -> compareBy<Sighting> { it.firstSeen }.thenBy { it.mac }

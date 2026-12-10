@@ -58,6 +58,7 @@ import dev.namelessnanashi.fieldwatch.domain.GnssRawTime
 import dev.namelessnanashi.fieldwatch.domain.GnssSnapshot
 import dev.namelessnanashi.fieldwatch.domain.GpsSample
 import dev.namelessnanashi.fieldwatch.domain.AppSettings
+import dev.namelessnanashi.fieldwatch.domain.AlertFeed
 import java.util.concurrent.Executor
 import kotlin.math.abs
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -566,6 +567,7 @@ class GnssMonitor(private val app: FieldwatchApp) {
         val phrase = if (voiceOn) cue.phrase else null
         val beep = beepOn
         val shade = shadeOn
+        app.offerAlert(AlertFeed.Event(AlertFeed.KIND_GNSS, cue.title, System.currentTimeMillis()))
         main.post {
             app.alerter.gnssAlert(cue.title, cue.text, phrase, beep, shade)
         }

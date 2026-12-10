@@ -139,7 +139,15 @@ class StockCatalogFileTest {
         assertFalse(encoded.contains("\"APPEARANCE\""))
         val aid = pack.fleets.single { it.id == "fleet-hearing-aid" }
         assertEquals(
-            listOf(MatchRule(RuleKind.SERVICE_UUID, text = "1854", radio = RadioKind.BLE)),
+            listOf(
+                MatchRule(RuleKind.SERVICE_UUID, text = "1854", radio = RadioKind.BLE),
+                MatchRule(
+                    RuleKind.SERVICE_UUID,
+                    text = "7D74F4BD-C74A-4431-862C-CCE884371592",
+                    radio = RadioKind.BLE,
+                ),
+                MatchRule(RuleKind.SERVICE_UUID, text = "FDF0", radio = RadioKind.BLE),
+            ),
             aid.rules,
         )
     }
@@ -179,6 +187,10 @@ class StockCatalogFileTest {
         val aid = parsed.pack.fleets.single { it.id == "fleet-hearing-aid" }
         assertTrue(aid.rules.any { it.kind == RuleKind.APPEARANCE && it.text.equals("0A40", true) })
         assertTrue(aid.rules.any { it.kind == RuleKind.SERVICE_UUID && it.text == "1854" })
+        assertTrue(aid.rules.any {
+            it.kind == RuleKind.SERVICE_UUID && it.text == "7D74F4BD-C74A-4431-862C-CCE884371592"
+        })
+        assertTrue(aid.rules.any { it.kind == RuleKind.SERVICE_UUID && it.text == "FDF0" })
         assertTrue(aid.matchAny)
         assertTrue(encoded.contains("\"APPEARANCE\""))
     }

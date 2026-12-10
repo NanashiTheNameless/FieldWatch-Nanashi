@@ -6,6 +6,9 @@ import dev.namelessnanashi.fieldwatch.domain.Rssi
 import dev.namelessnanashi.fieldwatch.domain.MapCameraMarks
 import dev.namelessnanashi.fieldwatch.domain.Geo
 import dev.namelessnanashi.fieldwatch.FieldwatchApp
+import dev.namelessnanashi.fieldwatch.domain.alertSoundMutedOnScreen
+import dev.namelessnanashi.fieldwatch.domain.knownCameraAlertsOn
+import dev.namelessnanashi.fieldwatch.domain.knownCameraAlertsOnScreen
 
 import android.content.Intent
 import android.provider.Settings
@@ -473,9 +476,14 @@ private fun LivePathSplit(
     val tileWindowKey = tileWindow?.let { SitPathPlot.tileWindowKey(it) }.orEmpty()
     val tiles by vm.livePathTiles.collectAsStateWithLifecycle()
     val zoomIn by vm.livePathZoomIn.collectAsStateWithLifecycle()
+    val uncovered by vm.livePathUncovered.collectAsStateWithLifecycle()
     val flockRevision by vm.flockRevision.collectAsStateWithLifecycle()
     val pendingCameras by vm.shownMapCameras.collectAsStateWithLifecycle()
     val cameraMode = MapCameraMarks.onScreen(pendingCameras, state.settings.mapCameras)
+    val pendingAlerts by vm.shownCameraAlerts.collectAsStateWithLifecycle()
+    val cameraAlertsOn = knownCameraAlertsOnScreen(pendingAlerts, state.settings.knownCameraAlertsOn())
+    val pendingSound by vm.shownAlertSoundMuted.collectAsStateWithLifecycle()
+    val alertSoundOn = !alertSoundMutedOnScreen(pendingSound, state.settings.alertSoundMuted)
     val pathSamples = state.operatorPath
     val pathRadios = state.livePathRadios
     val tip = pathSamples.lastOrNull()
@@ -507,14 +515,16 @@ private fun LivePathSplit(
     val online = state.settings.onlineLookup
     val basemap = state.settings.mapBasemap
     val overlays = state.settings.mapOverlays
+    val offlineId = state.settings.offlineMapId
+    val offlineRev by vm.offlineRevision.collectAsStateWithLifecycle()
     val mapKeyRev by vm.mapKeyRevision.collectAsStateWithLifecycle()
     val pendingFrame by vm.shownMapFrame.collectAsStateWithLifecycle()
     val mapFrame = MapFrame.onScreen(
         pendingFrame,
         MapFrame.resolved(state.settings.mapFrame, state.settings.mapRotate),
     )
-    val tileKey = remember(pathSamples, online, basemap, overlays, mapKeyRev) {
-        livePathTileKey(pathSamples, online, basemap, overlays, mapKeyRev)
+    val tileKey = remember(pathSamples, online, basemap, overlays, mapKeyRev, offlineId, offlineRev) {
+        livePathTileKey(pathSamples, online, basemap, overlays, mapKeyRev, offlineId, offlineRev)
     }
     val tipBucket = if (tip == null) "" else {
         "${(tip.lat * 2500.0).toInt()}:${(tip.lon * 2500.0).toInt()}"
@@ -618,11 +628,16 @@ private fun LivePathSplit(
                     phoneLon = state.phoneLon,
                     demoMode = state.settings.demoMode,
                     zoomIn = zoomIn,
+                    uncovered = uncovered,
                     flock = state.settings.flockLayer || state.settings.sensorLayer,
                     flockIndex = vm.flockIndex,
                     flockRevision = flockRevision,
                     cameraMode = cameraMode,
                     onCycleCameras = vm::cycleMapCameras,
+                    onToggleCameraAlerts = vm::toggleKnownCameraAlerts,
+                    cameraAlertsOn = cameraAlertsOn,
+                    onToggleAlertSound = vm::toggleAlertSoundMuted,
+                    alertSoundOn = alertSoundOn,
                     camerasReady = (state.settings.flockLayer || state.settings.sensorLayer) &&
                         vm.flockIndex.hasCameras(),
                     onTileWindow = { next ->
@@ -680,10 +695,12 @@ private fun livePathTileKey(
     basemap: MapBasemap,
     overlays: Set<MapOverlay>,
     mapKeyRev: Int,
+    offlineId: String = "",
+    offlineRev: Int = 0,
 ): String {
-    if (!online || samples.isEmpty()) return "off"
+    if (samples.isEmpty() || (!online && offlineId.isBlank())) return "off"
     val end = samples.last()
-    return "$mapKeyRev:${basemap.name}:${MapOverlay.key(overlays)}:${samples.size / 4}:" +
+    return "$mapKeyRev:$offlineId:$offlineRev:${basemap.name}:${MapOverlay.key(overlays)}:${samples.size / 4}:" +
         "${(end.lat * 1000.0).roundToInt()}:${(end.lon * 1000.0).roundToInt()}"
 }
 

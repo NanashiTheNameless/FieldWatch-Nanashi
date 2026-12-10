@@ -7,6 +7,7 @@ import dev.namelessnanashi.fieldwatch.domain.Sighting
 import dev.namelessnanashi.fieldwatch.domain.Sit
 import dev.namelessnanashi.fieldwatch.domain.TrackerWatch
 import dev.namelessnanashi.fieldwatch.domain.WatchTarget
+import dev.namelessnanashi.fieldwatch.domain.TrackerSensitivity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -192,10 +193,17 @@ class PlaceStore(private val file: File) {
     fun snapshot(): List<PlaceMemory.Record> = synchronized(lock) { records.values.toList() }
 
     /**
-     * Finders newly at two stops. While [armed] is false, radios already at two
-     * stops are remembered and do not warn later just because the switch was turned on.
+     * Finders newly at [stops]. While [armed] is false, radios already there
+     * are remembered and do not warn later just because the switch was turned on.
+     * [stops] is this warning only. The Places report stays at two.
      */
-    fun trackerPlaces(armed: Boolean, now: Long, devices: List<Sighting>): List<TrackerWatch.Notice> {
+    fun trackerPlaces(
+        armed: Boolean,
+        now: Long,
+        devices: List<Sighting>,
+        stops: Int = PlaceMemory.MIN_PLACES,
+        sensitivity: TrackerSensitivity = TrackerSensitivity.STANDARD,
+    ): List<TrackerWatch.Notice> {
         synchronized(lock) {
             val byKey = HashMap<String, Sighting>(devices.size)
             for (device in devices) byKey[device.key] = device
@@ -215,7 +223,7 @@ class PlaceStore(private val file: File) {
                     },
                 )
             }
-            val result = TrackerWatch.places(trackerSeen, rows, armed)
+            val result = TrackerWatch.places(trackerSeen, rows, armed, stops, sensitivity)
             if (!trackerSeenKnown || result.seen != trackerSeen) {
                 trackerSeen = result.seen
                 trackerSeenKnown = true

@@ -153,6 +153,7 @@ import dev.namelessnanashi.fieldwatch.domain.BatteryFloorStep
 import dev.namelessnanashi.fieldwatch.domain.ScanIntensity
 import dev.namelessnanashi.fieldwatch.ui.screen.AircraftRecordScreen
 import dev.namelessnanashi.fieldwatch.ui.theme.BatterySaverYellow
+import dev.namelessnanashi.fieldwatch.domain.OfflineMapRefusal
 
 @Composable
 fun FieldwatchRoot(vm: FieldwatchViewModel, onRequestPermissions: () -> Unit) {
@@ -593,6 +594,65 @@ private fun FieldwatchShell(state: FieldwatchUi, vm: FieldwatchViewModel) {
             },
         )
     }
+    val offlineNotice by vm.offlineNotice.collectAsStateWithLifecycle()
+    val shownOffline = offlineNotice
+    if (shownOffline != null) {
+        AlertDialog(
+            onDismissRequest = vm::dismissOfflineNotice,
+            title = {
+                Text(
+                    LanguageText.text(
+                        if (shownOffline == OfflineMapRefusal.MISSING) {
+                            "map.offline.missing.title"
+                        } else {
+                            "map.offline.fail.title"
+                        },
+                    ),
+                )
+            },
+            text = {
+                Text(
+                    LanguageText.text(
+                        when (shownOffline) {
+                            OfflineMapRefusal.STORAGE -> "map.offline.storage"
+                            OfflineMapRefusal.COPY -> "map.offline.copy"
+                            OfflineMapRefusal.NOT_MAP -> "map.offline.notmap"
+                            OfflineMapRefusal.VECTOR -> "map.offline.vector"
+                            OfflineMapRefusal.FORMAT -> "map.offline.format"
+                            OfflineMapRefusal.TABLE -> "map.offline.table"
+                            OfflineMapRefusal.EMPTY -> "map.offline.empty"
+                            OfflineMapRefusal.OPEN -> "map.offline.open"
+                            OfflineMapRefusal.MISSING -> "map.offline.again"
+                        },
+                    ),
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = vm::dismissOfflineNotice) { Text(LanguageText.text("ui.ok.label")) }
+            },
+        )
+    }
+    val offlineProgress by vm.offlineProgress.collectAsStateWithLifecycle()
+    val copying = offlineProgress
+    if (copying != null) {
+        AlertDialog(
+            onDismissRequest = vm::cancelOfflineImport,
+            title = { Text(LanguageText.text("map.offline.progress")) },
+            text = {
+                if (copying < 0f) {
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                } else {
+                    LinearProgressIndicator(
+                        progress = { copying },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = vm::cancelOfflineImport) { Text(LanguageText.text("language.cancel")) }
+            },
+        )
+    }
     val view = LocalView.current
     var tourTargets by remember { mutableStateOf(LiveTourTargets()) }
     val showTour = !state.settings.liveTourDone && route == "live"
@@ -787,7 +847,7 @@ private fun FieldwatchShell(state: FieldwatchUi, vm: FieldwatchViewModel) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(top = 1.dp)
+                                .padding(vertical = 2.dp)
                                 .height(48.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
@@ -1285,6 +1345,7 @@ private fun ViewPicker(
     val sortLabel = when (listSort) {
         ListSort.STRENGTH -> if (sort == StrengthSort.AVERAGE) "Strongest · avg ${windowSec}s" else LanguageText.text("ui.strongest.label")
         ListSort.NEWEST -> LanguageText.text("ui.newest.heard")
+        ListSort.LONGEST -> LanguageText.text("ui.longest.heard")
         ListSort.NEWEST_ALERT -> LanguageText.text("ui.newest.alert")
         ListSort.FIRST_SEEN -> LanguageText.text("ui.newest.arrival")
         ListSort.ARRIVAL -> LanguageText.text("ui.new.bottom")
@@ -1350,6 +1411,10 @@ private fun ViewPicker(
                     DropdownMenuItem(
                         text = { Text(LanguageText.text("ui.newest.heard")) },
                         onClick = { onChangeListSort(ListSort.NEWEST); openSort = false },
+                    )
+                    DropdownMenuItem(
+                        text = { Text(LanguageText.text("ui.longest.heard")) },
+                        onClick = { onChangeListSort(ListSort.LONGEST); openSort = false },
                     )
                     DropdownMenuItem(
                         text = { Text(LanguageText.text("ui.newest.alert")) },
