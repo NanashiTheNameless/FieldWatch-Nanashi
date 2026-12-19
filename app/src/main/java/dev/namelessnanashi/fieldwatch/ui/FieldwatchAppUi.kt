@@ -117,6 +117,9 @@ import androidx.navigation.compose.rememberNavController
 import dev.namelessnanashi.fieldwatch.domain.AppTheme
 import dev.namelessnanashi.fieldwatch.domain.AppUpdatePrompt
 import dev.namelessnanashi.fieldwatch.domain.FieldwatchDisclaimer
+import dev.namelessnanashi.fieldwatch.domain.ChannelCompany
+import dev.namelessnanashi.fieldwatch.domain.MacUtil
+import dev.namelessnanashi.fieldwatch.domain.RadioKind
 import dev.namelessnanashi.fieldwatch.domain.HeaderTone
 import dev.namelessnanashi.fieldwatch.domain.LanguageText
 import dev.namelessnanashi.fieldwatch.domain.ListLine
@@ -125,6 +128,7 @@ import dev.namelessnanashi.fieldwatch.domain.MapKeyProblem
 import dev.namelessnanashi.fieldwatch.domain.StrengthSort
 import dev.namelessnanashi.fieldwatch.domain.ViewMode
 import dev.namelessnanashi.fieldwatch.domain.bleHeader
+import dev.namelessnanashi.fieldwatch.domain.WifiNameFold
 import dev.namelessnanashi.fieldwatch.domain.disclaimerOk
 import dev.namelessnanashi.fieldwatch.domain.gpsHeader
 import dev.namelessnanashi.fieldwatch.domain.wifiHeader
@@ -968,6 +972,7 @@ private fun FieldwatchShell(state: FieldwatchUi, vm: FieldwatchViewModel) {
                             showFleet = state.settings.showFleetName,
                             showFrequency = state.settings.showFrequency,
                             showSeenTimes = state.settings.showSeenTimes,
+                            groupAccessPoints = state.settings.groupAccessPoints,
                             titleLine = state.settings.listTitleLine,
                             subtitleLine = state.settings.listSubtitleLine,
                             onChangeView = vm::setViewMode,
@@ -979,6 +984,7 @@ private fun FieldwatchShell(state: FieldwatchUi, vm: FieldwatchViewModel) {
                             onToggleFleet = vm::toggleFleetName,
                             onToggleFrequency = vm::toggleFrequency,
                             onToggleSeenTimes = vm::toggleSeenTimes,
+                            onToggleGroupAccessPoints = vm::toggleGroupAccessPoints,
                             onChangeTitleLine = vm::setListTitleLine,
                             onChangeSubtitleLine = vm::setListSubtitleLine,
                         )
@@ -1118,6 +1124,21 @@ private fun FieldwatchShell(state: FieldwatchUi, vm: FieldwatchViewModel) {
                         spokenNames = state.settings.spokenNames,
                         voiceWhat = state.settings.alertVoiceWhat,
                         watchlist = state.watchlist,
+                        sameName = WifiNameFold.others(state.filtered, device),
+                        related = state.related[device.key].orEmpty(),
+                        onOpenRelated = { key ->
+                            state.devices.firstOrNull { it.key == key }?.let(vm::select)
+                        },
+                        channelOthers = ChannelCompany.others(state.devices, device),
+                        namedHeard = state.devices.mapNotNullTo(HashSet()) { row ->
+                            if (row.kind == RadioKind.WIFI) MacUtil.normalize(row.mac) else null
+                        },
+                        onOpenNamed = { mac ->
+                            val want = MacUtil.normalize(mac)
+                            state.devices.firstOrNull { row ->
+                                row.kind == RadioKind.WIFI && MacUtil.normalize(row.mac) == want
+                            }?.let(vm::select)
+                        },
                         onOpenAircraft = { id ->
                             vm.showAircraft(id)
                             nav.navigate("aircraft") { launchSingleTop = true }
@@ -1321,6 +1342,7 @@ private fun ViewPicker(
     showFleet: Boolean,
     showFrequency: Boolean,
     showSeenTimes: Boolean,
+    groupAccessPoints: Boolean,
     titleLine: ListLine,
     subtitleLine: ListLine,
     onChangeView: (ViewMode) -> Unit,
@@ -1332,6 +1354,7 @@ private fun ViewPicker(
     onToggleFleet: () -> Unit,
     onToggleFrequency: () -> Unit,
     onToggleSeenTimes: () -> Unit,
+    onToggleGroupAccessPoints: () -> Unit,
     onChangeTitleLine: (ListLine) -> Unit,
     onChangeSubtitleLine: (ListLine) -> Unit,
 ) {
@@ -1491,8 +1514,22 @@ private fun ViewPicker(
             OptionSwitch(LanguageText.text("display.live.path"), showLivePath, onToggleLivePath)
             OptionSwitch(LanguageText.text("display.rssi"), showBar, onToggleBar, enabled = rssiBars)
             OptionSwitch(LanguageText.text("ui.signature.names"), showFleet, onToggleFleet)
-            OptionSwitch(LanguageText.text("ui.frequency.label"), showFrequency, onToggleFrequency)
-            OptionSwitch(LanguageText.text("ui.first.last.seen"), showSeenTimes, onToggleSeenTimes)
+            OptionSwitch(
+                LanguageText.text("ui.frequency.label"),
+                showFrequency,
+                onToggleFrequency,
+            )
+            OptionSwitch(
+                LanguageText.text("ui.first.last.seen"),
+                showSeenTimes,
+                onToggleSeenTimes,
+            )
+            OptionSwitch(
+                LanguageText.text("display.group.ap"),
+                groupAccessPoints,
+                onToggleGroupAccessPoints,
+                enabled = mode.groupsAccessPoints(),
+            )
         }
         if (scroll.canScrollForward) {
             Box(

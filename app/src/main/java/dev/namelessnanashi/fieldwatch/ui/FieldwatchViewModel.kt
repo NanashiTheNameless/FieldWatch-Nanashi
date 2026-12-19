@@ -65,6 +65,9 @@ import dev.namelessnanashi.fieldwatch.domain.Geo
 import dev.namelessnanashi.fieldwatch.domain.GeoExport
 import dev.namelessnanashi.fieldwatch.domain.GpsSample
 import dev.namelessnanashi.fieldwatch.domain.livePathOnScreen
+import dev.namelessnanashi.fieldwatch.domain.BlePcap
+import dev.namelessnanashi.fieldwatch.domain.BlePcapOutcome
+import dev.namelessnanashi.fieldwatch.domain.BlePcapWindow
 import dev.namelessnanashi.fieldwatch.domain.LogExportKind
 import dev.namelessnanashi.fieldwatch.domain.LogExportRadios
 import dev.namelessnanashi.fieldwatch.domain.ScanRadioFacts
@@ -72,6 +75,7 @@ import dev.namelessnanashi.fieldwatch.domain.ScanStatus
 import dev.namelessnanashi.fieldwatch.domain.GnssMark
 import dev.namelessnanashi.fieldwatch.domain.SitExport
 import dev.namelessnanashi.fieldwatch.domain.SitTakPackage
+import dev.namelessnanashi.fieldwatch.domain.ChannelCompany
 import dev.namelessnanashi.fieldwatch.domain.ClassOutline
 import dev.namelessnanashi.fieldwatch.domain.CoTravel
 import dev.namelessnanashi.fieldwatch.domain.FilterPreset
@@ -105,6 +109,7 @@ import dev.namelessnanashi.fieldwatch.domain.TrustedBook
 import dev.namelessnanashi.fieldwatch.domain.TrustedNets
 import dev.namelessnanashi.fieldwatch.domain.TwinHear
 import dev.namelessnanashi.fieldwatch.domain.SignatureExchange
+import dev.namelessnanashi.fieldwatch.domain.SignatureFieldDecoder
 import dev.namelessnanashi.fieldwatch.domain.TakFeedStatus
 import dev.namelessnanashi.fieldwatch.domain.TakInstall
 import dev.namelessnanashi.fieldwatch.domain.LanguageText
@@ -112,6 +117,7 @@ import dev.namelessnanashi.fieldwatch.domain.ListLine
 import dev.namelessnanashi.fieldwatch.domain.MacUtil
 import dev.namelessnanashi.fieldwatch.domain.PairingFlood
 import dev.namelessnanashi.fieldwatch.domain.PlaceMemory
+import dev.namelessnanashi.fieldwatch.domain.AddressLink
 import dev.namelessnanashi.fieldwatch.domain.ListSort
 import dev.namelessnanashi.fieldwatch.domain.StrengthSort
 import dev.namelessnanashi.fieldwatch.domain.ViewMode
@@ -310,6 +316,8 @@ data class FieldwatchUi(
     val phoneLon: Double? = null,
     /** Degrees clockwise from north. NaN until GPS has shown a direction. */
     val travelDeg: Double = Double.NaN,
+    /** Earlier address and the other radios linked to this one. Empty while the switch is off. */
+    val related: Map<String, List<AddressLink.Note>> = emptyMap(),
 )
 
 class FieldwatchViewModel(application: Application) : AndroidViewModel(application) {
@@ -377,6 +385,9 @@ class FieldwatchViewModel(application: Application) : AndroidViewModel(applicati
     val logExportKind: StateFlow<LogExportKind> = _logExportKind
     private val _logExportRadios = MutableStateFlow(LogExportRadios.BOTH)
     val logExportRadios: StateFlow<LogExportRadios> = _logExportRadios
+    private val _blePcapWindow = MutableStateFlow(BlePcapWindow.LAST_15)
+    val blePcapWindow: StateFlow<BlePcapWindow> = _blePcapWindow
+    private var pcapNotice: String? = null
     private val _sitExportKind = MutableStateFlow(
         LogExportKind.fromSaved(app.config.config.value.sitExportKind, allowSitOnly = true),
     )
@@ -412,6 +423,8 @@ class FieldwatchViewModel(application: Application) : AndroidViewModel(applicati
     /** Zoom or compass tap. Shown at once. The settings file catches up after. */
     private val _shownMapFrame = MutableStateFlow<Int?>(null)
     val shownMapFrame: StateFlow<Int?> = _shownMapFrame.asStateFlow()
+    /** Last zoomed view this session. The whole path is not stored. */
+    private var lastMapZoom: Int? = null
     private val _shownMapCameras = MutableStateFlow<MapCameraMarks?>(null)
     val shownMapCameras: StateFlow<MapCameraMarks?> = _shownMapCameras.asStateFlow()
     private val _shownCameraAlerts = MutableStateFlow<Boolean?>(null)
@@ -922,6 +935,7 @@ class FieldwatchViewModel(application: Application) : AndroidViewModel(applicati
             bleRetrying = stats.bleRetrying,
             bleStarting = stats.bleStarting,
             bleHitsLastMin = stats.bleHitsLastMin,
+            hearing = stats.hearing,
         )
         val pathOn = config.settings.livePathOnScreen()
         val alertKeys = if (pathOn) alertDeviceKeys else emptySet()
@@ -947,6 +961,13 @@ class FieldwatchViewModel(application: Application) : AndroidViewModel(applicati
             else -> SitPathPlot.livePathRadios(labeled, pathSince, alertKeys, watchedFleets, hiddenFlood)
         }
         val phone = app.currentFix()
+        val related = if (config.settings.linkEarlierAddress) {
+            app.addressLink.settle(now)
+            app.addressLink.snapshot()
+        } else {
+            if (app.addressLink.hasState()) app.addressLink.clear()
+            emptyMap()
+        }
         FieldwatchUi(
             initialized = true,
             devices = labeled,
@@ -985,6 +1006,7 @@ class FieldwatchViewModel(application: Application) : AndroidViewModel(applicati
             phoneLat = phone?.first,
             phoneLon = phone?.second,
             travelDeg = app.travelDeg,
+            related = related,
         )
     }.flowOn(Dispatchers.Default)
         .stateIn(
@@ -1016,6 +1038,7 @@ class FieldwatchViewModel(application: Application) : AndroidViewModel(applicati
                 displayPaused = true,
                 devices = hold.devices,
                 filtered = hold.filtered,
+                related = hold.related,
                 selected = selected,
                 sit = sit,
             )
@@ -1455,11 +1478,16 @@ class FieldwatchViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     private fun revealOutlineFor(deviceKey: String) {
-        val device = app.devices.devices.value.firstOrNull { it.key == deviceKey } ?: return
+        val devices = app.devices.devices.value
+        val device = devices.firstOrNull { it.key == deviceKey } ?: return
         val classBy = app.config.fleets.associate { it.id to it.kind }
         val reveal = ClassOutline.reveal(device, classBy)
         _outlineOpenClasses.update { it + reveal.classIds }
         _outlineOpenSigs.update { it + reveal.sigKeys }
+        if (app.config.settings.groupAccessPoints) {
+            val group = ClassOutline.wifiGroupKey(ClassOutline.of(devices, classBy), deviceKey)
+            if (group != null) revealWifiName(group)
+        }
     }
 
     fun setStrengthSort(sort: StrengthSort, windowSec: Int? = null) {
@@ -1506,6 +1534,35 @@ class FieldwatchViewModel(application: Application) : AndroidViewModel(applicati
                 it.copy(settings = it.settings.copy(showRssiBar = !it.settings.showRssiBar))
             }
         }
+    }
+
+    fun toggleGroupAccessPoints() {
+        viewModelScope.launch {
+            app.config.update {
+                it.copy(settings = it.settings.copy(groupAccessPoints = !it.settings.groupAccessPoints))
+            }
+        }
+    }
+
+    fun toggleLinkEarlierAddress() {
+        viewModelScope.launch {
+            app.config.update {
+                val on = !it.settings.linkEarlierAddress
+                if (!on) app.addressLink.clear()
+                it.copy(settings = it.settings.copy(linkEarlierAddress = on))
+            }
+        }
+    }
+
+    private val _wifiNameOpen = MutableStateFlow<Set<String>>(emptySet())
+    val wifiNameOpen: StateFlow<Set<String>> = _wifiNameOpen
+
+    fun toggleWifiName(key: String) {
+        _wifiNameOpen.update { if (key in it) it - key else it + key }
+    }
+
+    fun revealWifiName(key: String) {
+        _wifiNameOpen.update { it + key }
     }
 
     private fun armLivePath(at: Long = System.currentTimeMillis()) {
@@ -1565,11 +1622,26 @@ class FieldwatchViewModel(application: Application) : AndroidViewModel(applicati
         showMapFrame(MapFrame.bearingToggled(current))
     }
 
-    /** Double-tap. Whole path or the close view around this phone. Bearing stays. */
+    /** Double-tap. Whole path or the last zoomed view. Bearing stays. The close view is the start. */
     fun toggleMapClose() {
         val settings = app.config.settings
         val current = _shownMapFrame.value ?: MapFrame.resolved(settings.mapFrame, settings.mapRotate)
-        showMapFrame(MapFrame.zoomToggled(current))
+        if (MapFrame.zoomed(current)) lastMapZoom = MapFrame.zoomLevel(current)
+        val next = MapFrame.zoomToggled(current, lastMapZoom)
+        if (MapFrame.zoomed(next)) lastMapZoom = MapFrame.zoomLevel(next)
+        showMapFrame(next)
+    }
+
+    /** Slide-out zoom row. Bearing stays. A zoomed choice is the one a double-tap returns to. */
+    fun pickMapZoom(zoom: Int) {
+        val settings = app.config.settings
+        val current = _shownMapFrame.value ?: MapFrame.resolved(settings.mapFrame, settings.mapRotate)
+        if (zoom == MapFrame.ZOOM_NEAR || zoom == MapFrame.ZOOM_CLOSE) {
+            lastMapZoom = zoom
+        } else if (MapFrame.zoomed(current)) {
+            lastMapZoom = MapFrame.zoomLevel(current)
+        }
+        showMapFrame(MapFrame.withZoom(current, zoom))
     }
 
     /** The picture changes on this call. Saving the frame does not hold the map. */
@@ -3401,6 +3473,9 @@ class FieldwatchViewModel(application: Application) : AndroidViewModel(applicati
         draft.value = null
     }
 
+    private fun scanRestart(prev: AppSettings, next: AppSettings): Boolean =
+        prev.intensity != next.intensity || prev.bleHearAdvertisement != next.bleHearAdvertisement
+
     fun updateSettings(transform: (AppSettings) -> AppSettings) {
         viewModelScope.launch {
             val prev = app.config.settings
@@ -3417,7 +3492,7 @@ class FieldwatchViewModel(application: Application) : AndroidViewModel(applicati
             if (prev.gnssSettings() != next.gnssSettings() || prev.tagLocation != next.tagLocation) {
                 app.syncGnss()
             }
-            if ((prev.intensity != next.intensity || prev.backgroundScanning != next.backgroundScanning) &&
+            if ((scanRestart(prev, next) || prev.backgroundScanning != next.backgroundScanning) &&
                 app.devices.stats.value.scanning) {
                 app.startScanning()
             }
@@ -4799,7 +4874,7 @@ class FieldwatchViewModel(application: Application) : AndroidViewModel(applicati
         if (prev.gnssSettings() != next.gnssSettings() || prev.tagLocation != next.tagLocation) {
             app.syncGnss()
         }
-        if ((prev.intensity != next.intensity || prev.backgroundScanning != next.backgroundScanning) &&
+        if ((scanRestart(prev, next) || prev.backgroundScanning != next.backgroundScanning) &&
                 app.devices.stats.value.scanning) {
             app.startScanning()
         }
@@ -4846,6 +4921,12 @@ class FieldwatchViewModel(application: Application) : AndroidViewModel(applicati
 
     fun setLogExportRadios(radios: LogExportRadios) {
         _logExportRadios.value = radios
+        val next = LogExportKind.forRadios(_logExportKind.value, radios)
+        if (next != _logExportKind.value) setLogExportKind(next)
+    }
+
+    fun setBlePcapWindow(window: BlePcapWindow) {
+        _blePcapWindow.value = window
     }
 
     fun setSitExportKind(kind: LogExportKind) {
@@ -4858,6 +4939,8 @@ class FieldwatchViewModel(application: Application) : AndroidViewModel(applicati
 
     fun setSitExportRadios(radios: LogExportRadios) {
         _sitExportRadios.value = radios
+        val next = LogExportKind.forRadios(_sitExportKind.value, radios)
+        if (next != _sitExportKind.value) setSitExportKind(next)
     }
 
     fun setLogExportPick(pick: ExportPick) {
@@ -5293,6 +5376,7 @@ class FieldwatchViewModel(application: Application) : AndroidViewModel(applicati
             LogExportKind.LOG_JSONL -> app.logs.suggestedExportName(asJsonl = true, pickSlug = slug)
             LogExportKind.GPX, LogExportKind.KML, LogExportKind.WIGLE ->
                 GeoExport.suggestedName(GeoExport.formatOf(kind)!!, stamp, slug)
+            LogExportKind.BLE_PCAP -> BlePcap.logName(stamp)
             LogExportKind.GEOJSON, LogExportKind.ATAK, LogExportKind.COLLECTION ->
                 error(LanguageText.text("ui.format.sit.export"))
         }
@@ -5303,6 +5387,7 @@ class FieldwatchViewModel(application: Application) : AndroidViewModel(applicati
         LogExportKind.LOG_JSONL -> app.logs.exportMime(asJsonl = true)
         LogExportKind.GPX, LogExportKind.KML, LogExportKind.WIGLE ->
             GeoExport.formatOf(kind)!!.mime
+        LogExportKind.BLE_PCAP -> "application/vnd.tcpdump.pcap"
         LogExportKind.GEOJSON, LogExportKind.ATAK, LogExportKind.COLLECTION ->
             error(LanguageText.text("ui.format.sit.export"))
     }
@@ -5483,8 +5568,10 @@ class FieldwatchViewModel(application: Application) : AndroidViewModel(applicati
                 quiet = source?.quiet ?: emptyList(),
                 collection = collected.first,
                 collectionFull = collected.second,
+                addressChanges = source?.addressChanges.orEmpty(),
             ).withDemoMacs(
-                devices.map { it.mac } + trustedLines.map { it.bssid },
+                devices.map { it.mac } + trustedLines.map { it.bssid } +
+                    source?.addressChanges.orEmpty().flatMap { listOf(it.mac, it.otherMac) },
                 settings.demoMode,
                 devices.mapNotNull { it.payloadUasId },
             )
@@ -5558,10 +5645,12 @@ class FieldwatchViewModel(application: Application) : AndroidViewModel(applicati
                         quiet = source?.quiet ?: emptyList(),
                         collection = collected.first,
                         collectionFull = collected.second,
+                        addressChanges = source?.addressChanges.orEmpty(),
                     )
                     val masked = MacUtil.redactPrivateText(
                         raw,
-                        devices.map { it.mac } + trustedLines.map { it.bssid },
+                        devices.map { it.mac } + trustedLines.map { it.bssid } +
+                            source?.addressChanges.orEmpty().flatMap { listOf(it.mac, it.otherMac) },
                         devices.mapNotNull { it.payloadUasId },
                         settings.demoMode,
                     )
@@ -5636,10 +5725,12 @@ class FieldwatchViewModel(application: Application) : AndroidViewModel(applicati
                         demo = settings.demoMode,
                         phoneLat = phone?.first,
                         phoneLon = phone?.second,
+                        channelOthers = ChannelCompany.others(app.devices.devices.value, device),
+                        namedHeard = ChannelCompany.heardWifi(app.devices.devices.value),
                     )
                     val masked = MacUtil.redactPrivateText(
                         raw,
-                        listOfNotNull(device.mac, device.facts.interworking?.hessid),
+                        detailMacs(device),
                         listOfNotNull(device.payloadUasId),
                         settings.demoMode,
                     )
@@ -5685,6 +5776,12 @@ class FieldwatchViewModel(application: Application) : AndroidViewModel(applicati
         runCatching { getApplication<Application>().startActivity(intent) }
     }
 
+    private fun detailMacs(device: Sighting): List<String> = buildList {
+        if (device.mac.isNotBlank()) add(device.mac)
+        device.facts.interworking?.hessid?.takeIf { it.isNotBlank() }?.let { add(it) }
+        device.facts.apRadios?.forEach { if (it.mac.isNotBlank()) add(it.mac) }
+    }
+
     fun startDeviceDetailShare(device: Sighting) {
         if (_export.value.active) return
         viewModelScope.launch {
@@ -5704,10 +5801,12 @@ class FieldwatchViewModel(application: Application) : AndroidViewModel(applicati
                         demo = settings.demoMode,
                         phoneLat = phone?.first,
                         phoneLon = phone?.second,
+                        channelOthers = ChannelCompany.others(app.devices.devices.value, device),
+                        namedHeard = ChannelCompany.heardWifi(app.devices.devices.value),
                     )
                     val masked = MacUtil.redactPrivateText(
                         raw,
-                        listOfNotNull(device.mac, device.facts.interworking?.hessid),
+                        detailMacs(device),
                         listOfNotNull(device.payloadUasId),
                         settings.demoMode,
                     )
@@ -5764,7 +5863,15 @@ class FieldwatchViewModel(application: Application) : AndroidViewModel(applicati
                     addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 }
             }.onSuccess { intent ->
-                _export.value = ExportUi(active = false, progress = 1f, share = intent, shareTitle = LanguageText.text("reports.sit.export"))
+                val note = pcapNotice
+                _export.value = ExportUi(
+                    active = false,
+                    progress = 1f,
+                    share = intent,
+                    shareTitle = LanguageText.text("reports.sit.export"),
+                    noticeTitle = note?.let { _sitExportKind.value.label() },
+                    noticeMessage = note,
+                )
             }
         }
     }
@@ -5780,7 +5887,14 @@ class FieldwatchViewModel(application: Application) : AndroidViewModel(applicati
                         ?: error(LanguageText.text("ui.could.not.open.location"))
                 }
             }.onSuccess {
-                _export.value = ExportUi(active = false, progress = 1f, saved = true)
+                val note = pcapNotice
+                _export.value = ExportUi(
+                    active = false,
+                    progress = 1f,
+                    saved = true,
+                    noticeTitle = note?.let { _sitExportKind.value.label() },
+                    noticeMessage = note,
+                )
             }
         }
     }
@@ -5821,6 +5935,8 @@ class FieldwatchViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     private suspend fun sitExportBytes(kind: LogExportKind): ByteArray {
+        if (kind == LogExportKind.BLE_PCAP) return sitPcapBytes()
+        pcapNotice = null
         if (kind != LogExportKind.ATAK) return sitExportText(kind).toByteArray(Charsets.UTF_8)
         publishExport(0.08f, LanguageText.text("ui.gathering.sit"))
         val win = sitExportWindow()
@@ -5935,8 +6051,15 @@ class FieldwatchViewModel(application: Application) : AndroidViewModel(applicati
 
     fun startExport() {
         if (_export.value.active) return
+        val kindNow = _logExportKind.value
+        val preparing = if (kindNow == LogExportKind.BLE_PCAP) {
+            LanguageText.text("ui.writing.what", mapOf("what" to kindNow.label()))
+        } else {
+            LanguageText.text("ui.logging.paused.preparing.file")
+        }
         viewModelScope.launch {
-            runExport(LanguageText.text("ui.logging.paused.preparing.file")) {
+            pcapNotice = null
+            runExport(preparing) {
                 val kind = _logExportKind.value
                 val radios = _logExportRadios.value
                 val pick = _logExportPick.value
@@ -5960,6 +6083,7 @@ class FieldwatchViewModel(application: Application) : AndroidViewModel(applicati
                         )
                     }
                     LogExportKind.GPX, LogExportKind.KML, LogExportKind.WIGLE -> writeMapExport(kind, radios, pick)
+                    LogExportKind.BLE_PCAP -> writeBleLogFile()
                     LogExportKind.GEOJSON, LogExportKind.ATAK, LogExportKind.COLLECTION ->
                         error(LanguageText.text("ui.format.sit.export"))
                 }
@@ -5972,15 +6096,29 @@ class FieldwatchViewModel(application: Application) : AndroidViewModel(applicati
                     addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 }
             }.onSuccess { intent ->
-                _export.value = ExportUi(active = false, progress = 1f, share = intent)
+                val note = pcapNotice
+                _export.value = ExportUi(
+                    active = false,
+                    progress = 1f,
+                    share = intent,
+                    noticeTitle = note?.let { _logExportKind.value.label() },
+                    noticeMessage = note,
+                )
             }
         }
     }
 
     fun startSaveToUri(uri: Uri) {
         if (_export.value.active) return
+        val kindNow = _logExportKind.value
+        val preparing = if (kindNow == LogExportKind.BLE_PCAP) {
+            LanguageText.text("ui.writing.what", mapOf("what" to kindNow.label()))
+        } else {
+            LanguageText.text("ui.logging.paused.saving.location")
+        }
         viewModelScope.launch {
-            runExport(LanguageText.text("ui.logging.paused.saving.location")) {
+            pcapNotice = null
+            runExport(preparing) {
                 val kind = _logExportKind.value
                 val radios = _logExportRadios.value
                 val pick = _logExportPick.value
@@ -6014,11 +6152,25 @@ class FieldwatchViewModel(application: Application) : AndroidViewModel(applicati
                                 ?: error(LanguageText.text("ui.could.not.open.location"))
                         }
                     }
+                    LogExportKind.BLE_PCAP -> {
+                        val bytes = bleLogBytes()
+                        withContext(Dispatchers.IO) {
+                            app.contentResolver.openOutputStream(uri)?.use { it.write(bytes) }
+                                ?: error(LanguageText.text("ui.could.not.open.location"))
+                        }
+                    }
                     LogExportKind.GEOJSON, LogExportKind.ATAK, LogExportKind.COLLECTION ->
                         error(LanguageText.text("ui.format.sit.export"))
                 }
             }.onSuccess {
-                _export.value = ExportUi(active = false, progress = 1f, saved = true)
+                val note = pcapNotice
+                _export.value = ExportUi(
+                    active = false,
+                    progress = 1f,
+                    saved = true,
+                    noticeTitle = note?.let { _logExportKind.value.label() },
+                    noticeMessage = note,
+                )
             }
         }
     }
@@ -6029,8 +6181,49 @@ class FieldwatchViewModel(application: Application) : AndroidViewModel(applicati
         LogExportKind.GPX -> LanguageText.text("ui.fieldwatch.gpx")
         LogExportKind.KML -> LanguageText.text("ui.fieldwatch.kml")
         LogExportKind.WIGLE -> LanguageText.text("ui.fieldwatch.wigle.csv")
+        LogExportKind.BLE_PCAP -> LanguageText.text("export.ble.pcap")
         LogExportKind.GEOJSON, LogExportKind.ATAK, LogExportKind.COLLECTION ->
             error(LanguageText.text("ui.format.sit.export"))
+    }
+
+    private suspend fun sitPcapBytes(): ByteArray {
+        val id = app.sits.debriefSitId() ?: error(LanguageText.text(BlePcap.NEED_SIT))
+        publishExport(0.4f, LanguageText.text("ui.writing.what", mapOf("what" to LogExportKind.BLE_PCAP.label())))
+        val outcome = withContext(Dispatchers.IO) {
+            app.adverts.exportSit(id, app.config.settings.demoMode)
+        }
+        return when (outcome) {
+            is BlePcapOutcome.Refused -> error(LanguageText.text(outcome.why))
+            is BlePcapOutcome.Ready -> {
+                pcapNotice = BlePcap.notice(outcome)
+                outcome.bytes
+            }
+        }
+    }
+
+    private suspend fun bleLogBytes(): ByteArray {
+        val now = System.currentTimeMillis()
+        publishExport(0.4f, LanguageText.text("ui.writing.what", mapOf("what" to LogExportKind.BLE_PCAP.label())))
+        val outcome = withContext(Dispatchers.IO) {
+            app.adverts.exportLog(_blePcapWindow.value, now, app.config.settings.demoMode)
+        }
+        return when (outcome) {
+            is BlePcapOutcome.Refused -> error(LanguageText.text(outcome.why))
+            is BlePcapOutcome.Ready -> {
+                pcapNotice = BlePcap.notice(outcome)
+                outcome.bytes
+            }
+        }
+    }
+
+    private suspend fun writeBleLogFile(): File {
+        val bytes = bleLogBytes()
+        val dir = File(app.cacheDir, "export").apply { mkdirs() }
+        val stamp = java.text.SimpleDateFormat("yyyyMMdd-HHmmss", java.util.Locale.US)
+            .format(java.util.Date())
+        val file = File(dir, BlePcap.logName(stamp))
+        withContext(Dispatchers.IO) { file.writeBytes(bytes) }
+        return file
     }
 
     private suspend fun writeMapExport(
@@ -6423,8 +6616,10 @@ class FieldwatchViewModel(application: Application) : AndroidViewModel(applicati
     fun hasObserverNote(device: Sighting): Boolean =
         watchObserverNoteFor(device.key) != null
 
-    fun fleetHasDecode(id: String): Boolean =
-        app.config.fleets.firstOrNull { it.id == id }?.decode != null
+    fun fleetHasDecode(id: String): Boolean {
+        val fleet = app.config.fleets.firstOrNull { it.id == id } ?: return false
+        return SignatureFieldDecoder.marksLiveDecode(fleet)
+    }
 
     fun attentionNotesFor(device: Sighting): List<Pair<String, String>> =
         device.attentionNotes(app.config.fleets)

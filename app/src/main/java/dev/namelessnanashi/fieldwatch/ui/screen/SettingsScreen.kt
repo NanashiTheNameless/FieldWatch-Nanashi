@@ -72,8 +72,11 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import dev.namelessnanashi.fieldwatch.domain.AlertVoiceWhat
 import dev.namelessnanashi.fieldwatch.domain.LanguageText
+import dev.namelessnanashi.fieldwatch.radio.BleScanType
 import dev.namelessnanashi.fieldwatch.domain.AppSettings
 import dev.namelessnanashi.fieldwatch.domain.anySensorAlert
+import dev.namelessnanashi.fieldwatch.domain.mapBrightnessText
+import dev.namelessnanashi.fieldwatch.domain.mapPictureAlpha
 import dev.namelessnanashi.fieldwatch.domain.MapBasemap
 import dev.namelessnanashi.fieldwatch.domain.MapFooter
 import dev.namelessnanashi.fieldwatch.domain.MapOverlay
@@ -271,7 +274,52 @@ fun SettingsScreen(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            var brightnessDrag by remember { mutableFloatStateOf(settings.mapPictureAlpha()) }
+            var brightnessDragging by remember { mutableStateOf(false) }
+            LaunchedEffect(settings.mapBrightness) {
+                if (!brightnessDragging) brightnessDrag = settings.mapPictureAlpha()
             }
+            Text(
+                LanguageText.text("settings.map.brightness") + "  ·  " + mapBrightnessText(brightnessDrag),
+            )
+            FieldwatchSlider(
+                value = brightnessDrag.coerceIn(0.1f, 1f),
+                onValueChange = {
+                    brightnessDragging = true
+                    // Follow the finger. Snapping here holds the thumb at 100% until the drag passes 95%.
+                    brightnessDrag = it.coerceIn(0.1f, 1f)
+                },
+                onValueChangeFinished = {
+                    val next = mapPictureAlpha(brightnessDrag)
+                    brightnessDrag = next
+                    vm.updateSettings { s -> s.copy(mapBrightness = next) }
+                    brightnessDragging = false
+                },
+                valueRange = 0.1f..1f,
+            )
+            Text(
+                LanguageText.text("settings.map.brightness.note"),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            }
+            }
+
+            if (topic == SettingsTopic.RELATED) {
+                SectionCard(LanguageText.text("settings.topic.related"), showTitle = false) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(LanguageText.text("settings.related.link"), Modifier.weight(1f))
+                        FieldwatchSwitch(
+                            settings.linkEarlierAddress,
+                            { _ -> vm.toggleLinkEarlierAddress() },
+                        )
+                    }
+                    Text(
+                        LanguageText.text("settings.related.link.note"),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
 
             if (topic == SettingsTopic.SCANNING) {
@@ -301,6 +349,20 @@ fun SettingsScreen(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            if (BleScanType.offered()) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(LanguageText.text("settings.scan.hear"), Modifier.weight(1f))
+                    FieldwatchSwitch(
+                        settings.bleHearAdvertisement,
+                        { on -> vm.updateSettings { it.copy(bleHearAdvertisement = on) } },
+                    )
+                }
+                Text(
+                    LanguageText.text("settings.scan.hear.note"),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
             val slowPct = BatteryFloor.nearest(settings.batterySlowPct, BatteryFloor.SLOW_CHOICES)
             val stopPct = BatteryFloor.nearest(settings.batteryStopPct, BatteryFloor.STOP_CHOICES)
             val slowDim = settings.batteryFloor && stopPct > 0 && slowPct > 0 && stopPct >= slowPct
@@ -2294,6 +2356,7 @@ private fun SensorAlertRow(
 private enum class SettingsTopic(val titleKey: String) {
     APPEARANCE("settings.topic.appearance"),
     SCANNING("settings.topic.scanning"),
+    RELATED("settings.topic.related"),
     WATCHLIST("settings.topic.alerts"),
     LOCATION("settings.topic.location.maps"),
     GNSS("settings.topic.gnss"),
@@ -2332,6 +2395,7 @@ private fun SettingsTopicList(
     val rows: List<Pair<SettingsTopic, String>> = listOf(
         SettingsTopic.APPEARANCE to "${LanguageText.text("ui.privacy.label")} ${onOff(settings.demoMode)}",
         SettingsTopic.SCANNING to "$scanLabel · ${LanguageText.text("ui.battery.protection")} ${onOff(settings.batteryFloor)}",
+        SettingsTopic.RELATED to onOff(settings.linkEarlierAddress),
         SettingsTopic.WATCHLIST to onOff(settings.alertsEnabled),
         SettingsTopic.LOCATION to "GPS ${onOff(settings.tagLocation)} · ${LanguageText.text("ui.places.label")} ${onOff(settings.placeWatch)}",
         SettingsTopic.GNSS to when {

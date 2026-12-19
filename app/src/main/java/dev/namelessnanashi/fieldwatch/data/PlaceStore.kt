@@ -1,5 +1,6 @@
 package dev.namelessnanashi.fieldwatch.data
 
+import dev.namelessnanashi.fieldwatch.domain.FindMyType
 import dev.namelessnanashi.fieldwatch.domain.Fleet
 import dev.namelessnanashi.fieldwatch.domain.PlaceMemory
 import dev.namelessnanashi.fieldwatch.domain.RadioBookmarks
@@ -221,6 +222,7 @@ class PlaceStore(private val file: File) {
                     stops = PlaceMemory.placesInWindow(record, now).map {
                         TrackerWatch.Spot(it.lat, it.lon)
                     },
+                    findMyType = device?.let { FindMyType.warningLabel(it) }.orEmpty(),
                 )
             }
             val result = TrackerWatch.places(trackerSeen, rows, armed, stops, sensitivity)

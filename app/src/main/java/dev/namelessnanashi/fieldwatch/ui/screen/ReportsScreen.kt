@@ -9,6 +9,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -72,7 +74,9 @@ import dev.namelessnanashi.fieldwatch.domain.MacUtil
 import dev.namelessnanashi.fieldwatch.ui.RadioClassBadge
 import dev.namelessnanashi.fieldwatch.ui.RadioKindMark
 import dev.namelessnanashi.fieldwatch.domain.LanguageText
+import dev.namelessnanashi.fieldwatch.domain.mapPictureAlpha
 import dev.namelessnanashi.fieldwatch.domain.PathCameras
+import dev.namelessnanashi.fieldwatch.domain.BlePcapWindow
 import dev.namelessnanashi.fieldwatch.domain.LogExportKind
 import dev.namelessnanashi.fieldwatch.domain.LogExportRadios
 import dev.namelessnanashi.fieldwatch.domain.Sit
@@ -173,6 +177,7 @@ fun ReportsScreen(
     }
     val sitKind by vm.sitExportKind.collectAsStateWithLifecycle()
     val logKind by vm.logExportKind.collectAsStateWithLifecycle()
+    val pcapWindow by vm.blePcapWindow.collectAsStateWithLifecycle()
     val omitMine by vm.exportOmitMine.collectAsStateWithLifecycle()
     val sitPick by vm.sitExportPick.collectAsStateWithLifecycle()
     val logPick by vm.logExportPick.collectAsStateWithLifecycle()
@@ -428,6 +433,7 @@ fun ReportsScreen(
                             SitPathCanvas(
                                 card,
                                 tiles = aircraftTiles.getOrElse(index) { emptyList() },
+                                mapAlpha = settings.mapPictureAlpha(),
                                 onOpenRadio = onOpenPathRadio,
                                 position = if (model.live) mapPosition else null,
                             )
@@ -500,6 +506,7 @@ fun ReportsScreen(
                             SitPathCanvas(
                         model,
                         tiles = pathTiles,
+                        mapAlpha = settings.mapPictureAlpha(),
                         onOpenRadio = onOpenPathRadio,
                         position = if (model.live) mapPosition else null,
                         zoomIn = pathZoomIn,
@@ -742,8 +749,12 @@ fun ReportsScreen(
                 onRadios = vm::setSitExportRadios,
                 onShare = vm::startSitExport,
                 onSave = onSaveSitToStorage,
-                kinds = LogExportKind.entries,
-                hint = LanguageText.text("ui.one.row.per.radio"),
+                kinds = LogExportKind.forExport(includeSitOnly = true, radios = sitRadios),
+                hint = if (sitKind == LogExportKind.BLE_PCAP) {
+                    LanguageText.text("export.ble.pcap.hint")
+                } else {
+                    LanguageText.text("ui.one.row.per.radio")
+                },
                 pickLabel = exportPickLabel(sitPick, state.fleets),
                 onPick = { exportPicker = "sit" },
                 omitMine = omitMine,
@@ -850,7 +861,14 @@ fun ReportsScreen(
                 onRadios = vm::setLogExportRadios,
                 onShare = vm::startExport,
                 onSave = onSaveToStorage,
-                hint = LanguageText.text("ui.one.detection.per.line"),
+                kinds = LogExportKind.forExport(includeSitOnly = false, radios = logRadios),
+                hint = if (logKind == LogExportKind.BLE_PCAP) {
+                    LanguageText.text("export.ble.pcap.hint")
+                } else {
+                    LanguageText.text("ui.one.detection.per.line")
+                },
+                window = if (logKind == LogExportKind.BLE_PCAP) pcapWindow else null,
+                onWindow = vm::setBlePcapWindow,
                 pickLabel = exportPickLabel(logPick, state.fleets),
                 onPick = { exportPicker = "log" },
                 omitMine = omitMine,
@@ -1403,7 +1421,7 @@ private fun ReportTopicRow(title: String, value: String?, onClick: () -> Unit) {
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 private fun ExportFormatBlock(
     kind: LogExportKind,
@@ -1419,6 +1437,8 @@ private fun ExportFormatBlock(
     omitMine: Boolean,
     onOmitMine: (Boolean) -> Unit,
     kinds: List<LogExportKind> = LogExportKind.entries.filter { !it.sitOnly },
+    window: BlePcapWindow? = null,
+    onWindow: ((BlePcapWindow) -> Unit)? = null,
 ) {
     var openFormat by remember { mutableStateOf(false) }
     ExposedDropdownMenuBox(
@@ -1436,6 +1456,22 @@ private fun ExportFormatBlock(
                         openFormat = false
                     },
                 )
+            }
+        }
+    }
+    if (window != null && onWindow != null) {
+        FlowRow(
+            modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            PcapWindowChip(window == BlePcapWindow.LAST_15, "ui.last.15.minutes", !exporting) {
+                onWindow(BlePcapWindow.LAST_15)
+            }
+            PcapWindowChip(window == BlePcapWindow.LAST_HOUR, "export.ble.pcap.hour", !exporting) {
+                onWindow(BlePcapWindow.LAST_HOUR)
+            }
+            PcapWindowChip(window == BlePcapWindow.SESSION, "export.ble.pcap.session", !exporting) {
+                onWindow(BlePcapWindow.SESSION)
             }
         }
     }
@@ -1526,6 +1562,21 @@ private fun ExportFormatBlock(
         hint,
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+}
+
+@Composable
+private fun PcapWindowChip(
+    selected: Boolean,
+    key: String,
+    enabled: Boolean,
+    onClick: () -> Unit,
+) {
+    FieldwatchFilterChip(
+        selected = selected,
+        onClick = onClick,
+        enabled = enabled,
+        label = { Text(LanguageText.text(key), style = MaterialTheme.typography.bodySmall) },
     )
 }
 
